@@ -19,51 +19,22 @@ npm --prefix frontend run test    # Vitest
 npm run test:e2e             # Playwright, отдельный стенд (своя БД и порты)
 ```
 
-## CI (фон)
+## Ручные и тяжёлые прогоны
 
-Источник правды — локальный гейт ([`docs/quality/gates.md`](quality/gates.md)):
-`pre-commit` по staged-файлам и умный `pre-push` по `git diff origin/main...HEAD`.
-GitHub Actions остаётся вторым взглядом на push/PR; branch protection больше не
-требует PR и required checks — только запрет force-push и удаления `main`.
-Отключение Actions не отключает гейт.
+CI-воркфлоу удалены (ADR-021/022 в harness); источник правды — локальный гейт
+([`docs/quality/gates.md`](quality/gates.md)): `pre-commit` по staged-файлам и
+умный `pre-push` по `git diff origin/main...HEAD`.
 
-Команды шагов в workflow не дублируются: CI зовёт `npm run gate -- --only=<шаг>`
-(#364), то есть ту же команду, что и локально. Имя чека — `name:` джоба, а не
-`name:` workflow.
-
-| Workflow | Джоб | Что делает | Где блокирует локально |
-|----------|------|------------|------------------------|
-| `migrations.yml` | `migrations` | alembic + миграционные тесты + `labels-check`, `seeds-validate`, `profile-settings-manifest` | backend scope (кроме `alembic-drift` — он CI-only) |
-| `backend-tests.yml` | `backend tests` | `backend-test-count` + pytest под `coverage` (`--fail-under=73`) | backend scope |
-| `frontend-tests.yml` | `frontend tests` | `frontend-types`, `frontend-lint`, `frontend-unit`, `frontend-test-count`, `dev-deps` | frontend scope |
-| `frontend-tests.yml` | `frontend build` | `frontend-build`: `vite build` + порог пакета | frontend scope |
-| `ruff.yml` | `ruff` | `ruff` — 0 находок | backend scope |
-| `ci-lint.yml` | `ci-lint` | jactionlint + `registry` по SHA | docs/full scope |
-| `deps-audit.yml` | `deps audit` | osv-scanner, расписание | не входит |
-| `docs.yml` | `docs` | `docs-links`, `adr-index`, `scripts-tests` | docs/full scope |
-| `sync.yml` | `sync` | `verify-sync` с `mavkasgit/hrms` | pre-push `verify-sync` |
-| `e2e-smoke.yml` | `e2e smoke` | `@smoke` на своей БД | отдельно `npm run gate:e2e` |
-
-`paths`-фильтры уровня workflow остаются у `docs.yml` и `e2e-smoke.yml`: в фоне
-они безопасны, потому что GitHub больше ничего не блокирует. Локальный гейт
-скоуп считает сам ([`scripts/ci/changed-scopes.mjs`](../scripts/ci/changed-scopes.mjs)),
-а не через `paths`.
-
-`e2e` не входит в pre-push: у него свой стенд и слот семафора. Перед релизом —
-`npm run gate:e2e`; серия «10 зелёных на main» остаётся метрикой стабильности,
-но не условием merge.
-
-Гейт покрытия: `coverage` (пин под бейзлайн из `docs/night/BASELINE.md`), версия —
-из `backend/requirements-dev.txt` (#377), литерала в workflow нет; актуальное
-значение — колонка `coverage` в [`docs/toolchain.md`](toolchain.md).
-Расхождение CI ↔ локального замера — сначала разбирать, порог не подгонять.
-Прогон параллельный (`-n 4 --dist loadfile`, #378): coverage в каждом воркере
-стартует сам (`COVERAGE_PROCESS_START` + `sitecustomize.py`) и сводится
-`coverage combine` до гейта, иначе под xdist мерился бы только диспетчер.
-Замер на одной ревизии (0bd84c00, 2026-11-18, весь набор включая `slow`):
-serial 983.9 с против 290.1 с на `-n 4 --dist loadfile` (−70.5%), в обоих
-2464 passed / 2 skipped. Чередование 2+2 через `workflow_dispatch` — после
-merge: dispatch берёт workflow только с default-ветки.
+- Полный гейт: `npm run gate -- --strict --no-data`; шаги на прод-БД —
+  `npm run gate:data` при живом стенде.
+- E2E smoke: `npm run gate:e2e` (отдельный стенд и слот семафора); полный UI —
+  `npm run test:e2e:ui`.
+- `coverage`: порог `--fail-under=73` больше не гонится автоматически; пакет
+  `coverage` остаётся для ручного замера (`coverage run -m pytest`,
+  `coverage report`).
+- Аудит вручную: `npm run check:freshness -- --online --strict`; сканирование
+  зависимостей — `osv-scanner scan source`.
+- Юнит-тесты скриптов гейта — `npm run test:scripts`.
 
 ## Стенд E2E
 
@@ -103,15 +74,15 @@ merge: dispatch берёт workflow только с default-ветки.
 
 Девять интеграционных тестов демо-сидера (`test_packing_plan_demo_seeder.py`,
 маркер `slow`, ~60s суммарно) в дефолтном прогоне **не выполняются** — они
-гоняются в `--full`, в CI и по явному запросу:
+гоняются в `--full` и по явному запросу:
 
 ```bash
 npm run test:pytest -- -m slow            # только slow-тесты
-npm run test:pytest -- -m "slow or not slow"   # всё, как в CI
+npm run test:pytest -- -m "slow or not slow"   # весь набор без фильтра slow
 ```
 
 Явный `-m` от вызывающего всегда побеждает — launcher свой фильтр в этом
-случае не добавляет. CI идёт полным набором независимо от лаунчера.
+случае не добавляет.
 
 Оставленную `--keep-db` БД убирают вручную — `python scripts/test-db.py drop <db>`
 (имя печатается в конце прогона) или TTL-уборкой `npm run test:db:cleanup`.

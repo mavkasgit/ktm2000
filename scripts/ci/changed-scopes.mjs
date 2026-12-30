@@ -36,7 +36,6 @@ export const DOCS_STEPS = [
   "docs-lint",
   "typos",
   "adr-index",
-  "ci-lint",
   "catalog-photos",
   ...DATA_STEPS,
 ];
@@ -83,7 +82,7 @@ function isKnown(file) {
  *
  * - всё документация -> docs;
  * - только backend или только frontend -> соответствующая зона;
- * - обе зоны, неизвестный путь (workflow, scripts, lock-файлы, infra) -> full.
+ * - обе зоны, неизвестный путь (scripts, lock-файлы, infra) -> full.
  */
 export function detectScope(files) {
   const changed = files.map(normalizePath).filter(Boolean);

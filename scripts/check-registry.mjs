@@ -4,9 +4,7 @@
 // Схема (tools.schema.json) исполняется через Ajv, а не предлагается «на веру»:
 // запись без полей или с лишним полем красная. `pinned_in` читается из файла —
 // заявить закрепление там, где его нет, нельзя. Дубликаты id/repo ловятся
-// независимо от регистра. Использования actions в `.github/workflows/**`
-// сверяются поштучно, включая SHA: частичный дрейф не прячется за другим файлом
-// с прежним пином (T-384).
+// независимо от регистра.
 //
 // docs/toolchain.md — производная от реестра (срез D, #383). Пока документа нет,
 // это «не сгенерирован», а не красное: проверка не требует того, чего ещё не существует.
@@ -30,7 +28,7 @@ const DOC_BLOCK = /<!-- tools:start -->([\s\S]*?)<!-- tools:end -->/;
 const DOC_HEADER = `# Тулчейн: чем проверяется и где закреплено
 
 Сводка «какими инструментами и где мы проверяем» — одно место вместо разбросанных
-строк в \`AGENTS.md\`, \`docs/testing-guide.md\` и телах workflow.
+строк в \`AGENTS.md\` и \`docs/testing-guide.md\`.
 
 Таблица между маркерами **генерируется из \`tools.json\`**:
 
@@ -39,7 +37,7 @@ const DOC_HEADER = `# Тулчейн: чем проверяется и где з
   отстал от реестра либо если строку внутри маркеров поправили руками).
 
 Что значат колонки: «чем» и «закреплено где» — название инструмента и файл, где
-стоит его версия; «где исполняется» — стадии (commit, push, gate, ci, test);
+стоит его версия; «где исполняется» — стадии (commit, push, gate, manual);
 «блокирует» — ненулевой ли у проверки выход; «последний обзор» — дата, когда
 запись сверяли с действительностью (порог актуальности — пункт 3 в
 \`docs/quality/criteria.md\`).
@@ -207,51 +205,6 @@ if (registry) {
     if (!declared.includes(tool.npm_package)) {
       fail(`${tool.id}: пакет ${tool.npm_package} не объявлен в ${tool.pinned_in}`);
     }
-  }
-
-  // (е) каждое использование action сверяется поштучно: проверка «строка есть
-  // где-то в каталоге» пропускала частичный дрейф — один workflow с новым SHA
-  // проходил, пока в пяти других оставался старый. PR, меняющий action-SHA и не
-  // трогающий `tools.json`, обязан краснеть (T-384).
-  const actionTools = tools.filter(
-    (t) =>
-      norm(t.pinned_in) === ".github/workflows" &&
-      typeof t.version === "string" &&
-      t.version.startsWith("@"),
-  );
-  const workflowsDir = join(ROOT, ".github", "workflows");
-  if (actionTools.length && existsSync(workflowsDir)) {
-    const known = new Map(actionTools.map((t) => [t.repo.toLowerCase(), t]));
-    let usages = 0;
-    for (const name of readdirSync(workflowsDir).filter((n) => /\.ya?ml$/.test(n))) {
-      const rel = `.github/workflows/${name}`;
-      const text = withoutCommentLines(readFileSync(join(workflowsDir, name), "utf8"));
-      for (const line of text.split(/\r?\n/)) {
-        const m = /^\s*(?:-\s*)?uses:\s*(\S+)/.exec(line);
-        if (!m) continue;
-        const ref = m[1];
-        // Локальный composite action и docker-образ живут не в реестре actions.
-        if (ref.startsWith("./") || ref.startsWith("docker://")) continue;
-        const at = ref.lastIndexOf("@");
-        if (at < 1) {
-          fail(`${rel}: uses «${ref}» без @ref — action не закреплён`);
-          continue;
-        }
-        const repo = ref.slice(0, at);
-        const pinned = ref.slice(at + 1);
-        usages += 1;
-        const tool = known.get(repo.toLowerCase());
-        if (!tool) {
-          fail(`${rel}: action ${repo} не в реестре ${REGISTRY} — добавьте запись с SHA`);
-          continue;
-        }
-        const expected = tool.version.split(/\s+/)[0];
-        if (`@${pinned}` !== expected) {
-          fail(`${rel}: ${repo} закреплён @${pinned}, в реестре ${expected} — обновите ${REGISTRY}`);
-        }
-      }
-    }
-    notes.push(`${usages} использований actions сверены поштучно`);
   }
 
   notes.push(`${tools.length} записей, блокирующих ${tools.filter((t) => t.blocking).length}`);

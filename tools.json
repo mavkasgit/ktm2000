@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01",
+  "updated": "2026-12-30",
   "tools": [
     {
       "id": "mise",
@@ -13,7 +13,7 @@
       ],
       "blocking": false,
       "last_reviewed": "2026-11-03",
-      "rationale": "Единый источник версий инструментов по решению владельца (#391): сам бинарь не участвует в шагах гейта (пока идут через npm), но нижний порог зафиксирован в шапке mise.toml — старее CI не прочитает lockfile v3 (шаг 3)."
+      "rationale": "Единый источник версий инструментов по решению владельца (#391): сам бинарь не участвует в шагах гейта (пока идут через npm), но нижний порог зафиксирован в шапке mise.toml — более старая версия не прочитает lockfile v3."
     },
     {
       "id": "node",
@@ -23,12 +23,11 @@
       "version": "26.13.0",
       "pinned_in": "mise.toml",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-09",
-      "rationale": "Источником версии стал mise.toml/mise.lock (#391). Поток: шаг 3 переводит CI на mise, шаг 5 удаляет .nvmrc — до сих пор .nvmrc остаётся совместимым дублем."
+      "rationale": "Источник версии — mise.toml/mise.lock (#391); .nvmrc остаётся совместимым дублем до шага 5 плана."
     },
     {
       "id": "python",
@@ -38,12 +37,11 @@
       "version": "3.14.10",
       "pinned_in": "mise.toml",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-09",
-      "rationale": "Источником версии стал mise.toml/mise.lock (#391); venv привязан через [env] _.python.venv. Поток: шаг 3 переводит CI на mise, шаг 5 удаляет .python-version — до сих пор он остаётся совместимым дублем."
+      "rationale": "Источник версии — mise.toml/mise.lock (#391); venv привязан через [env] _.python.venv. .python-version остаётся совместимым дублем до шага 5 плана."
     },
     {
       "id": "npm",
@@ -53,8 +51,7 @@
       "version": ">=11",
       "pinned_in": "package.json",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-09",
@@ -68,27 +65,11 @@
       "version": "0.17.8",
       "pinned_in": "backend/requirements-dev.txt",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-12-09",
-      "rationale": "Единственный линтер backend; после #377 пин живёт в requirements-dev.txt, workflow лишь устанавливает его."
-    },
-    {
-      "id": "jactionlint",
-      "name": "jactionlint",
-      "repo": "jdx/jactionlint",
-      "category": "linter",
-      "version": "2.4.0",
-      "pinned_in": "mise.toml",
-      "runs_at": [
-        "gate",
-        "ci"
-      ],
-      "blocking": true,
-      "last_reviewed": "2026-11-18",
-      "rationale": "Линтер workflow и dependabot.yml (#365): опечатка в needs/if/uses и в зависимостях проявлялась только запуском. --strict-exit держит политику «ноль находок», а не «ноль ошибок»."
+      "rationale": "Единственный линтер backend; после #377 пин живёт в requirements-dev.txt — единственный источник версии."
     },
     {
       "id": "rumdl",
@@ -126,11 +107,11 @@
       "version": "2.7.0",
       "pinned_in": "mise.toml",
       "runs_at": [
-        "ci"
+        "manual"
       ],
       "blocking": false,
       "last_reviewed": "2026-11-18",
-      "rationale": "Аудит зависимостей (#369) — advisory до пересмотра 2027-05-01: находки есть, и блокировать ими merge нельзя. Блокирует только просроченное исключение (шаг гейта osv-allowlist)."
+      "rationale": "Аудит зависимостей (#369): запускается вручную (`osv-scanner scan source`); блокирует только просроченное исключение (шаг гейта osv-allowlist)."
     },
     {
       "id": "coverage",
@@ -140,11 +121,11 @@
       "version": "7.18.0",
       "pinned_in": "backend/requirements-dev.txt",
       "runs_at": [
-        "ci"
+        "manual"
       ],
-      "blocking": true,
+      "blocking": false,
       "last_reviewed": "2026-12-09",
-      "rationale": "Порог coverage --fail-under=73 краснеет только в CI, но версия часть замера: бейзлайн снят именно на 7.16.2."
+      "rationale": "Порог coverage --fail-under=73 больше не гонится в CI; пакет остаётся для ручного замера покрытия. Версия — часть бейзлайна (пин в backend/requirements-dev.txt)."
     },
     {
       "id": "typescript",
@@ -155,8 +136,7 @@
       "pinned_in": "frontend/package.json",
       "runs_at": [
         "commit",
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-09",
@@ -171,8 +151,7 @@
       "version": "^10.17.0",
       "pinned_in": "frontend/package.json",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-12-09",
@@ -187,8 +166,7 @@
       "version": "^5.1.0",
       "pinned_in": "frontend/package.json",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-09",
@@ -203,11 +181,11 @@
       "version": "^5.1.2",
       "pinned_in": "frontend/package.json",
       "runs_at": [
-        "ci"
+        "gate"
       ],
-      "blocking": false,
+      "blocking": true,
       "last_reviewed": "2026-12-09",
-      "rationale": "report-only: порога coverage у frontend пока нет — блокировать нечего.",
+      "rationale": "Покрытие frontend в шаге frontend-unit (vitest --coverage); порога нет — report-only.",
       "npm_package": "@vitest/coverage-v8"
     },
     {
@@ -218,8 +196,7 @@
       "version": "^1.66.1",
       "pinned_in": "frontend/package.json",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-12-09",
@@ -234,8 +211,7 @@
       "version": "9.2.0",
       "pinned_in": "backend/requirements-dev.txt",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-09",
@@ -249,8 +225,7 @@
       "version": "3.9.0",
       "pinned_in": "backend/requirements-dev.txt",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-03",
@@ -264,8 +239,7 @@
       "version": "1.5.0",
       "pinned_in": "backend/requirements-dev.txt",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-12-09",
@@ -283,7 +257,7 @@
       ],
       "blocking": false,
       "last_reviewed": "2026-12-09",
-      "rationale": "Только test:pytest:mon (--testmon); в гейте и CI не участвует."
+      "rationale": "Только test:pytest:mon (--testmon); в гейте не участвует."
     },
     {
       "id": "alembic",
@@ -293,12 +267,11 @@
       "version": ">=1.20.1",
       "pinned_in": "backend/requirements.txt",
       "runs_at": [
-        "ci",
         "manual"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-03",
-      "rationale": "alembic check живёт в CI; локально в гейте не запускается — накатывает миграции на живую dev-БД."
+      "rationale": "alembic check локально в гейте не запускается — накатывает миграции на живую dev-БД (alembic-drift в NOT_RUN)."
     },
     {
       "id": "postgres",
@@ -309,7 +282,6 @@
       "pinned_in": "infra/compose",
       "runs_at": [
         "gate",
-        "ci",
         "manual"
       ],
       "blocking": true,
@@ -339,8 +311,7 @@
       "version": "^8.20.0",
       "pinned_in": "package.json",
       "runs_at": [
-        "gate",
-        "ci"
+        "gate"
       ],
       "blocking": true,
       "last_reviewed": "2026-11-03",
@@ -374,64 +345,8 @@
       ],
       "blocking": true,
       "last_reviewed": "2026-12-09",
-      "rationale": "Хуки по staged-файлам: ответ до коммита. Ничего нового не проверяет — каждый command уже живёт в gate и CI, поэтому отсутствие хуков не делает дерево менее проверенным (docs/quality/hooks.md).",
+      "rationale": "Хуки по staged-файлам: ответ до коммита. Ничего нового не проверяет — каждый command уже живёт в gate, поэтому отсутствие хуков не делает дерево менее проверенным (docs/quality/hooks.md).",
       "npm_package": "lefthook"
-    },
-    {
-      "id": "action-checkout",
-      "name": "actions/checkout",
-      "repo": "actions/checkout",
-      "category": "ci-action",
-      "version": "@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
-      "pinned_in": ".github/workflows",
-      "runs_at": [
-        "ci"
-      ],
-      "blocking": true,
-      "last_reviewed": "2026-11-18",
-      "rationale": "Закреплён полным SHA во всех шести workflow, тег — комментарием: dependabot (#367) обновляет именно SHA, а «@v4» позволил бы мажору уехать без изменения файла."
-    },
-    {
-      "id": "action-setup-node",
-      "name": "actions/setup-node",
-      "repo": "actions/setup-node",
-      "category": "ci-action",
-      "version": "@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
-      "pinned_in": ".github/workflows",
-      "runs_at": [
-        "ci"
-      ],
-      "blocking": true,
-      "last_reviewed": "2026-11-18",
-      "rationale": "Ставит Node; сама версия берётся из pin-файлов репозитория, не из литерала workflow (#362)."
-    },
-    {
-      "id": "action-setup-python",
-      "name": "actions/setup-python",
-      "repo": "actions/setup-python",
-      "category": "ci-action",
-      "version": "@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
-      "pinned_in": ".github/workflows",
-      "runs_at": [
-        "ci"
-      ],
-      "blocking": true,
-      "last_reviewed": "2026-11-18",
-      "rationale": "Ставит Python; версия из .python-version (#362)."
-    },
-    {
-      "id": "action-upload-artifact",
-      "name": "actions/upload-artifact",
-      "repo": "actions/upload-artifact",
-      "category": "ci-action",
-      "version": "@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
-      "pinned_in": ".github/workflows",
-      "runs_at": [
-        "ci"
-      ],
-      "blocking": false,
-      "last_reviewed": "2026-11-18",
-      "rationale": "Отчёты Playwright; падение шага артефактов не отменяет вердикт теста."
     }
   ]
 }

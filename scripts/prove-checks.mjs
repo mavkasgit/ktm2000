@@ -197,21 +197,6 @@ const PROBES = [
     note: "потолок лога задран с 20m до 500m — аудит обязан это увидеть",
   },
   {
-    step: "ci-lint",
-    // Опечатка в `needs` дописывается новым job'ом, а не правкой конкретной
-    // строки: литерал `timeout-minutes: 5` уехал при переделке workflow, и
-    // пробник молча перестал применяться. Хвост файла — стабильный якорь.
-    append: [
-      {
-        path: ".github/workflows/ci-lint.yml",
-        content:
-          "\n  probe364:\n    name: probe-364\n    runs-on: ubuntu-latest\n    needs: [no-such-job-364]\n    steps:\n      - run: echo probe\n",
-      },
-    ],
-    expect: /no-such-job-364|needs/i,
-    note: "сослаться на несуществующий job в needs — схема workflow обязана покраснеть (#365)",
-  },
-  {
     step: "osv-allowlist",
     mutate: [
       {

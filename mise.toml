@@ -50,7 +50,6 @@ oxfmt = "0.75.0"
 betterleaks = "1.9.0"
 osv-scanner = "2.7.0"
 hadolint = "2.15.1"
-jactionlint = "2.4.0"
 ast-grep = "0.51.1"
 "github:agent-sh/agnix" = "0.60.2"
 
@@ -62,7 +61,7 @@ shellcheck = "0.11.0" # канал готов, шага гейта ещё нет
 
 [tasks.check]
 run = "npm run gate -- --strict"
-description = "Все проверки одним вызовом; точка входа для хука и CI (с шагов 2–3 — hk check --all)"
+description = "Все проверки одним вызовом; точка входа для хука и локальных прогонов"
 
 [tasks.gate]
 run = "npm run gate"

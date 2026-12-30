@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Единая точка входа локальной проверки: тот же набор, что гоняет CI (#351).
+// Единая точка входа локальной проверки (#351).
 //
 // Два класса шагов:
 //   герметичные — не зависят от чужих данных и живут в ярусах:
@@ -9,9 +9,8 @@
 //   data       — требуют живой прод-БД и storage (реестр и обзоры каталога);
 //                в pre-push и gate:fast не входят, только `gate:data`.
 //
-// Шаг, которого нет локально, печатается как `missing` с указанием, живёт ли он
-// уже в CI, — молча опущенных проверок гейт не делает (#351, критерий д).
-// В CI тот же вызов обязан идти с `--strict`: недоступный шаг красный.
+// Шаг, которого нет локально, печатается как `missing` — молча опущенных
+// проверок гейт не делает (#351, критерий д).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -50,23 +49,19 @@ const PROD_DB = {
   database: process.env.KTM_PROD_DB || "ktm2000_prod",
 };
 
-/** Поле `ci` — workflow, в котором шаг уже есть; `null` — в CI шага нет, причина записана комментарием рядом со шагом. */
 const STEPS = [
   {
     name: "pins",
     tier: "fast",
     check: checkPins,
-    // `ci: null`: в CI версия ставится из тех же pin-файлов (`node-version-file`
-    // из `.nvmrc`, `.python-version`), поэтому шаг сравнивал бы файл с самим
-    // собой. Смысл — поймать локальную машину, где PATH разошёлся с пином.
-    ci: null,
+    // Ловит локальную машину, где PATH разошёлся с pin-файлами (.nvmrc,
+    // .python-version, engines).
     what: " фактические версии языков против pin-файлов",
   },
   {
     name: "registry",
     tier: "fast",
     command: "node scripts/check-registry.mjs",
-    ci: "ci-lint.yml",
     what: " реестр инструментов против схем и закреплений",
   },
   {
@@ -74,21 +69,18 @@ const STEPS = [
     tier: "fast",
     command: "node scripts/freshness.js",
     honorsStrict: true,
-    ci: "freshness.yml",
     what: " как давно смотрели в пины реестра (локально; версии апстрима — только с --online)",
   },
   {
     name: "docs-links",
     tier: "fast",
     command: "npm run check:docs",
-    ci: "docs.yml",
     what: " битые ссылки и карды документации",
   },
   {
     name: "adr-index",
     tier: "fast",
     command: "npm run check:adr",
-    ci: "docs.yml",
     what: " номера ADR уникальны, у каждого — Дата и Статус",
   },
   {
@@ -96,11 +88,9 @@ const STEPS = [
     tier: "fast",
     // Скан всего дерева, а не staged-файлов: прогон 58 мс (2026-11-20), поэтому
     // дешевле проверять корпус целиком, чем зависеть от того, что попало в индекс.
-    // `ci: null` честно: rumdl ставится через mise, а CI пока не переведён на mise
-    // (шаг 3 плана #391) — шаг живёт в локальном гейте и pre-push.
+    // rumdl ставится через mise — шаг живёт в локальном гейте и pre-push.
     command: "rumdl check .",
     tool: "rumdl",
-    ci: null,
     what: " структурные дефекты Markdown (fences без языка, списки, заголовки) и битые относительные ссылки",
   },
   {
@@ -109,30 +99,27 @@ const STEPS = [
     // Герметично: реестр и архив фото лежат в git, БД и storage не нужны.
     // Поэтому шаг входит и в docs-скоуп pre-push, в отличие от data-шагов.
     command: "node scripts/check-catalog-photos.mjs --strict",
-    ci: null,
     what: " каждое фото и чертёж из реестра каталога есть в assets/catalog-photos",
   },
   {
     name: "catalog-register",
     tier: "data",
-    // `ci: null` — источник прод-БД и storage есть только на dev-машине
-    // (ADR-0078). Шаг зависит от чужих данных, поэтому в pre-push и gate:fast
+    // Источник прод-БД и storage есть только на dev-машине (ADR-0078).
+    // Шаг зависит от чужих данных, поэтому в pre-push и gate:fast
     // не входит: без контейнера он говорит «не проверено», а не притворяется
     // защитой, которой здесь нет.
     check: () =>
       catalogCheck("python scripts/build-profile-register.py --check", "реестр профилей"),
-    ci: null,
     what: " реестр профилей не отстал от прод-БД (отпечаток БД и review.json)",
   },
   {
     name: "catalog-reviews",
     tier: "data",
-    // Та же причина `ci: null` и того же класса данных, что у `catalog-register`.
+    // Тот же класс данных, что у `catalog-register`.
     // Проверка рендера ловит кнопку фильтра, которая обещает карточки, но не
     // находит их по тегам (поймано вручную 2026-12-02).
     check: () =>
       catalogCheck("python scripts/build-catalog-reviews.py --check", "обзоры каталога"),
-    ci: null,
     what: " обзоры каталога: разметка ↔ карточка ↔ storage, кнопки фильтров ↔ теги",
   },
   {
@@ -142,18 +129,15 @@ const STEPS = [
     // целиком, чем зависеть от того, что попало в индекс. Проверяется только
     // латиница (словарь typos английский); allowlist доменных слов и
     // транслитераций — `_typos.toml`, с причиной на каждую запись.
-    // `ci: null` честно: typos ставится через mise, а CI пока не переведён на
-    // mise (шаг 3 плана #391) — шаг живёт в локальном гейте и pre-push.
+    // typos ставится через mise — шаг живёт в локальном гейте и pre-push.
     command: "typos",
     tool: "typos",
-    ci: null,
     what: " латинские опечатки во всём дереве (_typos.toml — allowlist с причиной)",
   },
   {
     name: "scripts-tests",
     tier: "fast",
     command: "npm run test:scripts",
-    ci: "docs.yml",
     what: " юнит-тесты node-скриптов корня",
   },
   {
@@ -161,7 +145,6 @@ const STEPS = [
     tier: "fast",
     command: "npm run gen:labels:check",
     cwd: "backend",
-    ci: "migrations.yml",
     what: " сгенерированные подписи фронта сверены с бэкендом",
   },
   {
@@ -170,7 +153,6 @@ const STEPS = [
     command: "python scripts/validate_seeds.py",
     cwd: "backend",
     tool: "python",
-    ci: "migrations.yml",
     what: " сиды справочников внутренне непротиворечивы",
   },
   {
@@ -178,7 +160,6 @@ const STEPS = [
     tier: "fast",
     command: "python scripts/verify-profile-settings.py verify --strict",
     tool: "python",
-    ci: "migrations.yml",
     what: " манифест профилей настроек совпадает с кодом",
   },
   {
@@ -186,43 +167,28 @@ const STEPS = [
     tier: "fast",
     command: "python backend/scripts/audit_compose.py --strict",
     tool: "python",
-    // `ci: null`: compose — локальный стенд; e2e в CI поднимается сервис-контейнерами
-    // GitHub, поэтому этих файлов там никто не запускает.
-    ci: null,
+    // compose — локальный стенд.
     what: " потолки логов, healthcheck и restart-политика во всех compose-файлах",
-  },
-  {
-    name: "ci-lint",
-    tier: "fast",
-    // `--strict-exit`: политика «ноль находок», а не «ноль ошибок» — предупреждение
-    // тоже красное (критерии #365, принцип датированных исключений).
-    command: "jactionlint --strict-exit",
-    tool: "jactionlint",
-    ci: "ci-lint.yml",
-    what: " workflow GitHub Actions и dependabot.yml: схемы, выражения, пины, политики",
   },
   {
     name: "osv-allowlist",
     tier: "fast",
-    // Сам скан зависимостей — advisory в CI (#369): находить новую CVE может
-    // любой день, и блокировать merge этим сейчас нельзя. Блокирует решение:
-    // исключение без причины или с прошедшей датой пересмотра.
+    // Сам скан зависимостей запускается вручную (#369): находить новую CVE
+    // может любой день. Блокирует решение: исключение без причины или с
+    // прошедшей датой пересмотра.
     command: "node scripts/osv-allowlist.mjs --check",
-    ci: "deps-audit.yml",
     what: " датированные исключения аудита зависимостей (.github/osv-allowlist.json)",
   },
   {
     name: "test-hygiene",
     tier: "fast",
     command: "npm run test:hygiene",
-    ci: "backend-tests.yml",
     what: " в тестах нет мёртвых импортов",
   },
   {
     name: "backend-test-count",
     tier: "fast",
     command: "node scripts/test-count.js --only=backend",
-    ci: "backend-tests.yml",
     what: " pytest-набор не меньше записанного (тесты нельзя удалять молча)",
   },
   {
@@ -230,7 +196,6 @@ const STEPS = [
     tier: "fast",
     command: "node scripts/heavy.mjs -- ruff check backend",
     tool: "ruff",
-    ci: "ruff.yml",
     what: " линтер backend",
   },
   {
@@ -238,7 +203,6 @@ const STEPS = [
     tier: "fast",
     command: "npm run typecheck",
     cwd: "frontend",
-    ci: "frontend-tests.yml",
     what: " типы продакшн-кода фронта",
   },
   {
@@ -247,39 +211,33 @@ const STEPS = [
     command: "npm run typecheck:e2e",
     cwd: "frontend",
     file: "frontend/tsconfig.e2e.json",
-    ci: "frontend-tests.yml",
     what: " типы e2e-спек (без этого шага спеки проверяются только прогоном)",
   },
   {
     name: "frontend-lint",
     tier: "fast",
     command: "npm run lint:ratchet",
-    ci: "frontend-tests.yml",
     what: " ESLint: архитектурные границы FSD (ошибки) и потолок предупреждений (рэтчет)",
   },
   {
     name: "modern-web",
     tier: "full",
     command: "node scripts/modern-web.mjs",
-    // `ci: null`: baseline-ратчет живёт в pre-push (фронтовый скоуп) и локальном
-    // гейте; CI совещательный (harness rules §1), прогон в PR ничего не блокирует.
-    ci: null,
+    // baseline-ратчет живёт в pre-push (фронтовый скоуп) и локальном гейте.
     what: " новые legacy-паттерны веб-платформы сверх базлайна docs/quality/modern-web-baseline.json",
   },
   {
     name: "reactuse-diff",
     tier: "fast",
     command: "node scripts/reactuse-diff.mjs",
-    // `ci: null`: ловит новые примитивы в диффе ветки, пока агент ещё может всё
-    // поправить, — это шаг pre-push; в совещательном CI он ничего не останавливает.
-    ci: null,
+    // Ловит новые примитивы в диффе ветки, пока агент ещё может всё поправить,
+    // — это шаг pre-push.
     what: " новые ручные примитивы (matchMedia, clipboard, observers) вместо @siberiacancode/reactuse",
   },
   {
     name: "backend-tests",
     tier: "full",
     command: "npm run test:pytest",
-    ci: "backend-tests.yml",
     infra: "test-postgres",
     what: " pytest backend (создаёт свою БД)",
   },
@@ -288,14 +246,12 @@ const STEPS = [
     tier: "full",
     command: "npm test -- --coverage",
     cwd: "frontend",
-    ci: "frontend-tests.yml",
     what: " vitest с покрытием",
   },
   {
     name: "frontend-test-count",
     tier: "full",
     command: "node scripts/test-count.js --only=frontend",
-    ci: "frontend-tests.yml",
     what: " vitest-набор не меньше записанного (минута на сбор, поэтому не в fast)",
   },
   {
@@ -305,7 +261,6 @@ const STEPS = [
     // мерил бы вчерашний пакет. `bundle:update` — отдельная команда человека:
     // гейт порог не двигает (#364).
     command: "npm --prefix frontend run build && node scripts/bundle-size.mjs",
-    ci: "frontend-tests.yml",
     what: " сборка фронта и порог начального пакета (raw + gzip из dist/index.html)",
   },
   {
@@ -313,27 +268,24 @@ const STEPS = [
     tier: "full",
     command: "node scripts/check-dev-deps.js",
     honorsStrict: true,
-    ci: "frontend-tests.yml",
     what: " мёртвые dev-зависимости фронтенда (зовёт git ls-files и node_modules, поэтому не в fast)",
   },
 ];
 
 /**
- * Проверки, которые в CI есть, а локально не запускаются. Причина не лень:
- * `alembic upgrade head` на dev-БД меняет базу живого стенда владельца, а
+ * Проверки, которые не запускаются автоматически в общем гейте. Причина не
+ * лень: `alembic upgrade head` на dev-БД меняет базу живого стенда владельца, а
  * дрейф миграций обязан проверяться на клоне стенда — за этим #379.
- * Гейт печатает каждую строкой `missing`, чтобы зелёный итог не читался как
+ * Гейт печатает каждую строкой `not-run`, чтобы зелёный итог не читался как
  * «проверено всё» (#351, критерий д).
  */
 const NOT_RUN = [
   {
     name: "alembic-drift",
-    ci: "migrations.yml",
     reason: "накатывает миграции на dev-БД живого стенда; локально — после #379 (клон стенда)",
   },
   {
     name: "e2e-smoke",
-    ci: "e2e-smoke.yml",
     reason: "берёт слот машинного семафора и свой стенд; отдельный ярус `npm run gate:e2e`",
   },
 ];
@@ -342,10 +294,9 @@ const E2E_STEP = {
   name: "e2e-smoke",
   tier: "e2e",
   command: "npm --prefix frontend run test:e2e:smoke -- --retries=0",
-  ci: "e2e-smoke.yml",
   infra: "test-postgres",
   what: " Playwright smoke на своём клоне базы",
-  // e2e-контракт: пустой CI иначе включает retries: 2 и прячет флейки.
+  // e2e-контракт: Playwright при непустом CI включает retries: 2 и прячет флейки.
   env: { CI: "" },
 };
 
@@ -517,7 +468,7 @@ function probeProdDatabase() {
 
 /**
  * Реестр профилей и обзоры каталога собираются из прод-БД и storage: их нет ни
- * в CI, ни в чистом клоне (ADR-0078). Поэтому шаг честно различает три состояния:
+ * ни в чистом клоне (ADR-0078). Поэтому шаг честно различает три состояния:
  *
  *   нет контейнера          -> not-checked (стенда на этой машине нет);
  *   есть, но база пустая /
@@ -601,7 +552,7 @@ if (derivedDataSteps.join(",") !== DATA_STEPS.join(",")) {
 const DATA_SKIP_REASON = "not-checked — data steps are not part of pre-push (npm run gate:data)";
 
 /**
- * `--only` — явный выбор шага: ярус его не отсекает, иначе пробники и CI не
+ * `--only` — явный выбор шага: ярус его не отсекает, иначе пробники и внешние вызовы не
  * могли бы позвать `data`-шаг точечно. Без `only`: `fast` — только герметичное,
  * `full` и `e2e` — всё вместе с data, `data` — только data-шаги.
  * `--no-data` убирает data-шаги из любого выбора: так pre-push гоняет полный
@@ -731,12 +682,6 @@ function runStep(step, infraUp, strict) {
     : { status: "fail", seconds, reason: `код ${code}${sharedDepsHint(step)}`, output: tail(out) };
 }
 
-function ciPresence(step) {
-  if (!step.ci) return "нет и в CI";
-  const file = join(ROOT, ".github", "workflows", step.ci);
-  return existsSync(file) ? `есть в CI: ${step.ci}` : `${step.ci} ещё не в репозитории`;
-}
-
 function main() {
   let args;
   try {
@@ -754,7 +699,7 @@ function main() {
         "npm run gate:e2e      — добавить Playwright smoke",
         "",
         "  --json     машиночитаемый тайминг (источник метрики M1)",
-        "  --strict   недоступный локально шаг красный; обязателен в CI",
+        "  --strict   недоступный локально шаг красный",
         "  --data     только шаги, которым нужна живая прод-БД",
         "  --no-data  исключить data-шаги из любого яруса (pre-push)",
         "  --dry-run  показать план шагов, ничего не запуская",
@@ -802,7 +747,7 @@ function main() {
   const results = [];
   for (const step of steps) {
     const r = runStep(step, infraUp, args.strict);
-    results.push({ ...r, name: step.name, what: step.what.trim(), ci: step.ci ? ciPresence(step) : null });
+    results.push({ ...r, name: step.name, what: step.what.trim() });
     if (r.status === "fail" && !args.keepGoing) break;
   }
   // Карта гейтов — полный набор проверок, а не набор выбранного яруса: иначе
@@ -815,7 +760,7 @@ function main() {
   };
   const reconciliation = args.only ? skipped : reconcile(allNames);
   const coverage = args.only ? skipped : proofCoverage(allNames, args.strict);
-  const notRun = NOT_RUN.map((s) => ({ ...s, ci: ciPresence(s) }));
+  const notRun = NOT_RUN.map((s) => ({ ...s }));
   const seconds = results.reduce((sum, r) => sum + r.seconds, 0);
   const counts = {
     ok: results.filter((r) => r.status === "ok").length,
@@ -866,7 +811,7 @@ function main() {
       console.log(`${name.padEnd(28)} ${"      "}  ${DATA_SKIP_REASON}`);
     }
     for (const r of notRun) {
-      console.log(`${r.name.padEnd(28)} ${"      "}  not-run — ${r.reason} (${r.ci})`);
+      console.log(`${r.name.padEnd(28)} ${"      "}  not-run — ${r.reason}`);
     }
     const rec = `${"reconcile".padEnd(28)} ${"      "}  ${reconciliation.status} — ${reconciliation.detail}`;
     console.log(rec);
@@ -878,9 +823,9 @@ function main() {
       `итог: ${results.length} шагов, ${counts.ok} ok, ${counts.fail} fail, ${counts.missing} missing${notChecked} — ${seconds.toFixed(1)} с`,
     );
     if (counts.missing) {
-      const who = results.filter((r) => r.status === "missing").map((r) => `${r.name} (${r.ci ?? "нет и в CI"})`);
+      const who = results.filter((r) => r.status === "missing").map((r) => r.name);
       console.log(`НЕ ПРОВЕРЕНО локально, шаг существует: ${who.join("; ")}`);
-      console.log("Без этих проверок зелёный гейт — не «всё как в CI»; в CI зовите `npm run gate -- --strict`.");
+      console.log("Без этих проверок зелёный гейт неполон — установите инструменты или разберите причину.");
     }
   }
 

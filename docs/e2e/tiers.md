@@ -189,17 +189,10 @@ change-set); каталог/остатки — прямые вызовы API (`a
 - Спеки: `transfers-auto-accept`, `final-release`, `catalog-dimensions`, `reversal-journal`
 - Хелперы: [`api-helpers.ts`](../../frontend/e2e/api-helpers.ts) — ускоренный setup через API
 - Основные проверки — через UI; setup может идти через API
-- В CI ярус гоняет отдельный джоб
-  [`e2e-smoke.yml`](../../.github/workflows/e2e-smoke.yml): Postgres — сервисом в
-  джобе, `--retries=0` явно, трасса всегда уходит артефактом. Статус —
-  **информационный**: `e2e smoke` не входит в required checks, поэтому красное
-  здесь merge не блокирует. В required переводится после **10 зелёных прогонов
-  подряд на push в `main`** (тикет #276); серию смотреть в истории прогонов
-  (`gh run list --repo mavkasgit/ktm2000 --branch main --workflow e2e-smoke.yml`),
-  а полный состав CI-проверок и способ сверить статус — в
-  [`docs/testing-guide.md`](../../docs/testing-guide.md), раздел «CI».
-  Прогон джоба локальный не заменяет и наоборот: серия считается только по CI,
-  потому что у runner'а свой контейнер и ни один локальный прогон её не засчитывает.
+- Ярус гоняется локально: `npm run gate:e2e` или
+  `npm run test:e2e:smoke` — на своём клоне БД, свои свободные порты,
+  `--retries=0` явно, трасса пишется всегда. CI-воркфлоу удалены (ADR-021/022 в
+  harness); серия зелёных прогонов на runner'е больше не собирается.
 
 ### @tmp (временные, разовые)
 

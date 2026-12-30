@@ -42,10 +42,10 @@ test("detectScope: .md внутри кода считается документ
   assert.equal(detectScope(["backend/README.md", "frontend/README.md"]), "docs");
 });
 
-test("detectScope: workflow/config/неизвестный путь -> full", async () => {
+test("detectScope: конфиг/неизвестный путь -> full", async () => {
   const { detectScope } = await load();
   for (const file of [
-    ".github/workflows/ci-lint.yml",
+    ".github/osv-allowlist.json",
     "scripts/ci/changed-scopes.mjs",
     "package-lock.json",
     "mise.toml",

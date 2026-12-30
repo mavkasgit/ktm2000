@@ -14,37 +14,36 @@
 | Шаг | Ярус | Что ловит | Где ещё | Блокирует | Красный ход |
 |-----|------|-----------|---------|-----------|-------------|
 | `pins` | fast | фактические версии языков против pin-файлов и engines | pre-push, локальный гейт | да | prove-checks 2026-11-03 |
-| `registry` | fast | реестр инструментов против схем и закреплений, включая SHA действий в `.github/workflows/**` | pre-push, локальный гейт, CI ci-lint.yml | да | prove-checks 2026-11-03 |
-| `freshness` | fast | возраст закреплений реестра: пин-файла нет — fail, пин не смотрели >180 дн. — warn | pre-push, cron freshness.yml (report-only) | только в strict и только по fail | prove-checks 2026-11-03 |
-| `docs-links` | fast | битые ссылки и карды документации | pre-commit, pre-push (docs), CI docs.yml | да | prove-checks 2026-11-03 |
+| `registry` | fast | реестр инструментов против схем и закреплений | pre-push, локальный гейт | да | prove-checks 2026-11-03 |
+| `freshness` | fast | возраст закреплений реестра: пин-файла нет — fail, пин не смотрели >180 дн. — warn | pre-push, вручную с --online | только в strict и только по fail | prove-checks 2026-11-03 |
+| `docs-links` | fast | битые ссылки и карды документации | pre-commit, pre-push (docs) | да | prove-checks 2026-11-03 |
 | `docs-lint` | fast | структурные дефекты Markdown: fence без языка, списки, заголовки, битые относительные ссылки (rumdl, правила — `.rumdl.toml`) | pre-push (docs), локальный гейт | да | prove-checks 2026-11-20 |
 | `catalog-photos` | fast | каждое фото и чертёж (photo_full, photo_thumb, drawing_full) из реестра каталога есть в `assets/catalog-photos` (реестр и архив — в git, БД не нужна) | pre-push (docs), локальный гейт | да | prove-checks 2026-12-10 |
 | `catalog-register` | data | реестр профилей не отстал от прод-БД (отпечаток БД и `review.json`); размер, взятый из имени артикула, — красное | `npm run gate:data` | да на мигрированной прод-БД; без стенда, пустая или немигрированная — not-checked | prove-checks 2026-12-02 |
 | `catalog-reviews` | data | обзоры каталога: разметка ↔ карточка ↔ storage, алиасы, реестр ↔ каталог, кнопки фильтров ↔ теги карточек | `npm run gate:data` | да на мигрированной прод-БД; без стенда, пустая или немигрированная — not-checked | prove-checks 2026-12-02 |
 | `typos` | fast | латинские опечатки во всём дереве (allowlist — `_typos.toml` с причиной на запись; кириллица не проверяется — словарь английский) | pre-commit, pre-push (любой скоуп), локальный гейт | да | prove-checks 2026-12-01 |
-| `adr-index` | fast | уникальность номеров ADR, шаблон заголовка, Дата/Статус | CI docs.yml | да | prove-checks 2026-11-03 |
-| `scripts-tests` | fast | юнит-тесты node-скриптов корня | CI docs.yml | да | prove-checks 2026-11-03 |
-| `labels-check` | fast | сгенерированные подписи фронта сверены с бэкендом | CI migrations.yml | да | prove-checks 2026-11-03 |
-| `seeds-validate` | fast | сиды справочников внутренне непротиворечивы | CI migrations.yml | да | prove-checks 2026-11-03 |
-| `profile-settings-manifest` | fast | манифест профилей настроек совпадает с кодом | CI migrations.yml | да | prove-checks 2026-11-03 |
+| `adr-index` | fast | уникальность номеров ADR, шаблон заголовка, Дата/Статус | локальный гейт, docs scope | да | prove-checks 2026-11-03 |
+| `scripts-tests` | fast | юнит-тесты node-скриптов корня | локальный гейт | да | prove-checks 2026-11-03 |
+| `labels-check` | fast | сгенерированные подписи фронта сверены с бэкендом | локальный гейт, backend scope | да | prove-checks 2026-11-03 |
+| `seeds-validate` | fast | сиды справочников внутренне непротиворечивы | локальный гейт, backend scope | да | prove-checks 2026-11-03 |
+| `profile-settings-manifest` | fast | манифест профилей настроек совпадает с кодом | локальный гейт, backend scope | да | prove-checks 2026-11-03 |
 | `compose-audit` | fast | потолки логов, healthcheck и restart-политика в compose | локальный гейт | да | prove-checks 2026-11-03 |
-| `ci-lint` | fast | workflow GitHub Actions и `dependabot.yml`: схемы, выражения, пины, политики (jactionlint, флаг --strict-exit) | CI ci-lint.yml | да | prove-checks 2026-11-18 |
-| `osv-allowlist` | fast | датированные исключения аудита зависимостей: запись без причины или с прошедшей датой пересмотра (сам скан — advisory в CI) | CI deps-audit.yml | да | prove-checks 2026-11-18 |
-| `test-hygiene` | fast | мёртвые импорты в тестах | CI backend-tests.yml | нет, report-only | exempt: ловит ruff F401 |
-| `backend-test-count` | fast | pytest-набор не меньше записанного в baseline | CI backend-tests.yml | да | prove-checks 2026-11-03 |
-| `ruff` | fast | линтер backend | pre-commit, CI ruff.yml | да | prove-checks 2026-11-03 |
-| `frontend-types` | fast | типы продакшн-кода фронта | CI frontend-tests.yml | да | prove-checks 2026-11-03 |
-| `frontend-types-e2e` | fast | типы e2e-спек | CI frontend-tests.yml | да | prove-checks 2026-11-03 |
-| `frontend-lint` | fast | ESLint: архитектурные границы FSD (ошибки) и потолок предупреждений по правилам и файлам — `npm run lint:ratchet` | pre-commit, CI frontend-tests.yml | да | prove-checks 2026-11-03: ошибки и рост предупреждений |
+| `osv-allowlist` | fast | датированные исключения аудита зависимостей: запись без причины или с прошедшей датой пересмотра (сам скан — вручную) | локальный гейт | да | prove-checks 2026-11-18 |
+| `test-hygiene` | fast | мёртвые импорты в тестах | локальный гейт, backend scope | нет, report-only | exempt: ловит ruff F401 |
+| `backend-test-count` | fast | pytest-набор не меньше записанного в baseline | локальный гейт, backend scope | да | prove-checks 2026-11-03 |
+| `ruff` | fast | линтер backend | pre-commit, локальный гейт | да | prove-checks 2026-11-03 |
+| `frontend-types` | fast | типы продакшн-кода фронта | локальный гейт | да | prove-checks 2026-11-03 |
+| `frontend-types-e2e` | fast | типы e2e-спек | локальный гейт | да | prove-checks 2026-11-03 |
+| `frontend-lint` | fast | ESLint: архитектурные границы FSD (ошибки) и потолок предупреждений по правилам и файлам — `npm run lint:ratchet` | pre-commit, локальный гейт | да | prove-checks 2026-11-03: ошибки и рост предупреждений |
 | `modern-web` | full | новые legacy-паттерны веб-платформы сверх базлайна `docs/quality/modern-web-baseline.json` | локальный гейт | да | prove-checks 2026-11-18 |
 | `reactuse-diff` | fast | новые ручные `matchMedia`/clipboard/observers вместо ReactUse | локальный гейт | да | prove-checks 2026-11-18 |
-| `backend-tests` | full | pytest backend (создаёт свою БД) | CI backend-tests.yml | да | prove-checks --heavy 2026-11-03 |
-| `frontend-unit` | full | vitest с покрытием | CI frontend-tests.yml | да | prove-checks --heavy 2026-11-03 |
-| `frontend-test-count` | full | vitest-набор не меньше записанного в baseline | CI frontend-tests.yml | да | prove-checks --heavy 2026-11-03 |
-| `frontend-build` | full | сборка фронта и порог начального пакета (raw + gzip из `dist/index.html`, `frontend/bundle-size-baseline.json`) | CI frontend-tests.yml | да | prove-checks 2026-11-18: статический импорт страницы |
-| `dev-deps` | full | dev-пакет фронтенда или корня, не названный ни в одном файле кода/конфига ни именем, ни бинарником (Markdown — не использование); report-only с 2026-11-03 до пересмотра 2027-05-01, в гейте — strict | CI frontend-tests.yml (report-only) | в strict локально; в CI — нет до пересмотра | prove-checks 2026-11-03 |
-| `alembic-drift` | нет локально | дрейф миграций против heads | CI migrations.yml | в CI | exempt: локально не запускается |
-| `e2e-smoke` | e2e | Playwright smoke на своём клоне базы | CI e2e-smoke.yml | в CI | exempt: отдельный ярус |
+| `backend-tests` | full | pytest backend (создаёт свою БД) | локальный гейт, backend scope | да | prove-checks --heavy 2026-11-03 |
+| `frontend-unit` | full | vitest с покрытием | локальный гейт | да | prove-checks --heavy 2026-11-03 |
+| `frontend-test-count` | full | vitest-набор не меньше записанного в baseline | локальный гейт | да | prove-checks --heavy 2026-11-03 |
+| `frontend-build` | full | сборка фронта и порог начального пакета (raw + gzip из `dist/index.html`, `frontend/bundle-size-baseline.json`) | локальный гейт | да | prove-checks 2026-11-18: статический импорт страницы |
+| `dev-deps` | full | dev-пакет фронтенда или корня, не названный ни в одном файле кода/конфига ни именем, ни бинарником (Markdown — не использование); report-only с 2026-11-03 до пересмотра 2027-05-01, в гейте — strict | локальный гейт | в strict локально | prove-checks 2026-11-03 |
+| `alembic-drift` | нет локально | дрейф миграций против heads | — | локально не запускается | exempt: локально не запускается |
+| `e2e-smoke` | e2e | Playwright smoke на своём клоне базы | `npm run gate:e2e` | да, на поднятом стенде | exempt: отдельный ярус |
 <!-- gates-steps:end -->
 
 Возраст codegraph-индекса в гейте не проверяется: индекс — локальный артефакт
@@ -69,7 +68,7 @@ pre-push их не берут; полный `npm run gate` и `gate:e2e` вкл�
 | Команда | Состав | Ориентир по времени | Когда |
 |---------|--------|---------------------|-------|
 | `npm run gate:fast` | 22 герметичных шага яруса fast | бюджет 60 с | `pre-commit` по staged-файлам; шаги fast — внутри `pre-push` по скоупу |
-| `npm run gate` | fast/full + tests и data-шаги (data может быть `not-checked`) | минуты | перед merge; CI — фоновый второй взгляд |
+| `npm run gate` | fast/full + tests и data-шаги (data может быть `not-checked`) | минуты | перед merge |
 | `npm run gate:data` | только `catalog-register` и `catalog-reviews` | секунды при живом стенде | когда нужно проверить только реестр и обзоры каталога по прод-БД |
 | `npm run gate:e2e` | полный + Playwright smoke + data-шаги | минуты плюс слот семафора | отдельно: поднимает свой стенд |
 
@@ -90,7 +89,7 @@ pre-push их не берут; полный `npm run gate` и `gate:e2e` вкл�
 
 С `--strict` шаг, недоступный локально, краснеет, а не печатается строкой
 missing. Локально missing — честная пометка, а не зелёный итог: без этих
-проверок зелёный гейт не означает «всё как в CI».
+проверок зелёный гейт не означает «проверено всё».
 
 Тесты, типы, линтеры и сборки (`backend-tests`, `frontend-unit`,
 `frontend-types`, `frontend-types-e2e`, `frontend-lint`, `frontend-build`,
@@ -102,14 +101,11 @@ missing. Локально missing — честная пометка, а не з�
 
 ## Локальный гейт и режимы
 
-Источник правды KTM — **локальный** гейт, а не GitHub. Причина: KTM живёт в
-разных местах (GitHub, Gitea, GitLab, локальный сервер, приватный
-`lab-shift-web`), и качество не должно зависеть от хостинга. GitHub Actions
-остаётся фоновым вторым взглядом на push/PR; branch protection больше не требует
-PR и required checks — только запрет force-push и удаления `main`. Это
-сознательное отступление от workspace-правила «источник правды — CI»
-(`harness/rules/quality-gates.md`): взамен действует жёсткий запрет обхода для
-агентов и единственный критерий готовности — exit code гейта.
+Источник правды KTM — **локальный** гейт: качество не зависит от хостинга.
+GitHub Actions в репозитории не используется (ADR-021/022 в harness); branch
+protection `main` только запрещает force-push и удаление `main`. Действует
+жёсткий запрет обхода для агентов и единственный критерий готовности — exit
+code гейта.
 
 `pre-commit` остаётся быстрым и работает по staged-файлам (ruff, eslint,
 docs-links, guard-tree, typos). `pre-push`
@@ -119,13 +115,13 @@ docs-links, guard-tree, typos). `pre-push`
 
 | Diff | Скоуп | Что бежит | Замер |
 |------|-------|-----------|-------|
-| `docs/**`, `**.md` | `docs` | `docs-links`, `docs-lint`, `typos`, `adr-index`, `ci-lint`, `catalog-photos` | ~2 с |
+| `docs/**`, `**.md` | `docs` | `docs-links`, `docs-lint`, `typos`, `adr-index`, `catalog-photos` | ~2 с |
 | `backend/**` | `backend` | `pins`, `ruff`, `typos`, `backend-tests`, `backend-test-count`, `test-hygiene`, `labels-check`, `seeds-validate`, `profile-settings-manifest` | ~4,5 мин |
 | `frontend/**` | `frontend` | `pins`, `typos`, `frontend-types`, `frontend-types-e2e`, `frontend-lint`, `frontend-unit`, `frontend-test-count`, `frontend-build`, `reactuse-diff`, `modern-web`, `dev-deps` | ~3 мин |
 | обе зоны, `.github/**`, `scripts/**`, зависимости, неизвестный путь, нет базы | `full` | полный `npm run gate -- --strict --no-data` (data-шаги пропускаются) | ~7,6 мин |
 
 Замеры — 2026-11-20 на этой машине. `alembic-drift` локально не запускается
-(накатывает миграции на dev-БД) и остаётся за `migrations.yml`; `e2e` — отдельный
+(накатывает миграции на dev-БД) и печатается как `not-run`; `e2e` — отдельный
 ярус `npm run gate:e2e`, в pre-push не входит. `catalog-register` и
 `catalog-reviews` — класс `data`: план печатает `data steps skipped`, а не
 добавляет их в `--only`, поэтому отсутствие или пустота общего стенда не требует
@@ -140,7 +136,6 @@ docs-links, guard-tree, typos). `pre-push`
 | Где | прямо в `main` | локальная ветка или worktree |
 | Коммит | `pre-commit` по staged-файлам | то же |
 | Push | умный `pre-push`: только скоуп правки | `npm run gate -- --strict` до merge, затем merge в `main` и push (pre-push прогонит full) |
-| CI | фон, можно не ждать | фон, можно не ждать |
 | Время | ~2 с (docs) … ~4,5 мин (backend) | ~7,6 мин один раз перед merge |
 
 Мелкий фикс по коду — это не «пропустить проверки»: бегут все шаги затронутой
@@ -165,12 +160,8 @@ docs-links, guard-tree, typos). `pre-push`
 проверяет `scripts/heavy-core.test.js`), поэтому baseline явно обновлён на
 1531 и шаг позеленел.
 
-Пока это цель, а не факт: полный `npm run gate -- --strict` в CI не
-запускается — шаг `backend-tests` идёт через PowerShell-лаунчер с собственной
-БД, которого на ubuntu-раннере нет. Но свой перечень проверок workflow больше
-не хранят: каждый CI-шаг зовёт команду из `scripts/gate.mjs` через
-`npm run gate -- --only=<шаг>` (#364), поэтому правка команды или порога живёт
-в одном месте. Полный прогон `--strict` в CI — отдельный тикет.
+Полный `npm run gate -- --strict` — локальный прогон; перечень проверок живёт
+только в `scripts/gate.mjs`, отдельных workflow-списков больше нет.
 
 ## Рэтчет предупреждений ESLint (#372)
 
@@ -246,14 +237,13 @@ docs-links, guard-tree, typos). `pre-push`
 столько, сколько суммарно идут pytest и vitest, и в обычный набор их не
 включают.
 
-## Хуки — основной гейт, CI — зеркало
+## Хуки — основной гейт
 
 `lefthook.yml` навешивает на pre-commit ruff, eslint, docs-links и guard-tree по
 staged-файлам и typos по всему дереву (0,3 с), на commit-msg —
 `commitlint` (Conventional Commits, merge-коммиты
 пропускаются), на pre-push — `scripts/ci/pre-push-gate.mjs` (скоуп по diff) плюс
-`verify:sync`. Это не «удобство»: именно этот прогон решает, готово ли изменение,
-а GitHub Actions — фоновый второй взгляд.
+`verify:sync`. Это не «удобство»: именно этот прогон решает, готово ли изменение.
 
 Честная граница: хук обходится одной клавиатурой, поэтому «100%» держится на
 двух вещах — запрете обхода для агентов (AGENTS.md) и branch protection, которая

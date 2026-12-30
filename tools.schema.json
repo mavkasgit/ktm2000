@@ -50,7 +50,6 @@
             "database",
             "migration",
             "hook",
-            "ci-action",
             "dev-tool"
           ]
         },
@@ -68,7 +67,7 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "enum": ["commit", "push", "gate", "ci", "manual"] }
+          "items": { "enum": ["commit", "push", "gate", "manual"] }
         },
         "blocking": { "type": "boolean" },
         "last_reviewed": {
