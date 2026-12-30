@@ -13,8 +13,8 @@
 <!-- gates-steps:start -->
 | Шаг | Ярус | Что ловит | Где ещё | Блокирует | Красный ход |
 |-----|------|-----------|---------|-----------|-------------|
-| `docs-sync` | fast | шаг в STEPS без строки в docs/quality/gates.md или строка без шага | локальный гейт | да | exempt: fixtures harness |
-| `canon-check` | fast | канонические копии гейта разошлись с scripts/gate-canon.json (sha256) | локальный гейт | да | exempt: fixtures harness |
+| `docs-sync` | fast | шаг в STEPS без строки в docs/quality/gates.md или строка без шага | локальный гейт | да | prove-checks 2026-12-30 |
+| `canon-check` | fast | канонические копии гейта разошлись с scripts/gate-canon.json (sha256) | локальный гейт | да | prove-checks 2026-12-30 |
 | `pins` | fast | фактические версии языков против pin-файлов и engines | pre-push, локальный гейт | да | prove-checks 2026-11-03 |
 | `registry` | fast | реестр инструментов против схем и закреплений | pre-push, локальный гейт | да | prove-checks 2026-11-03 |
 | `freshness` | fast | возраст закреплений реестра: пин-файла нет — fail, пин не смотрели >180 дн. — warn | pre-push, вручную с --online | только в strict и только по fail | prove-checks 2026-11-03 |
@@ -80,7 +80,8 @@ pre-push их не берут; полный `npm run gate` и `gate:e2e` вкл�
 - контейнера `ktm2000-postgres-prod` нет — `not-checked` («прод-БД и storage
   живут на dev-машине»);
 - контейнер есть, но база пустая (`public` — 0 таблиц) или не мигрирована (нет
-  отношения `public.products`) — `not-checked` с точной причиной;
+  отношения `public.products` либо `alembic_version` не равен головной ревизии
+  `backend/alembic/versions`) — `not-checked` с точной причиной;
 - база мигрирована — реальный прогон: код `0` — `ok`, ненулевой — `fail`.
 
 `not-checked` — не зелёный: он так и печатается и не входит в счётчик `ok`.

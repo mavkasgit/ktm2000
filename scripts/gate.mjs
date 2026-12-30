@@ -13,7 +13,7 @@
 // проверок гейт не делает (#351, критерий д).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DATA_STEPS } from "./ci/changed-scopes.mjs";
@@ -357,8 +357,9 @@ function shell(command, cwd, env) {
     env: { ...process.env, ...env },
     maxBuffer: 64 * 1024 * 1024,
   });
-  const out = `${result.stdout || ""}${result.stderr || ""}`;
-  return { code: result.status ?? 1, out, error: result.error };
+  const stdout = result.stdout || "";
+  const stderr = result.stderr || "";
+  return { code: result.status ?? 1, out: `${stdout}${stderr}`, stdout, stderr, error: result.error };
 }
 
 /** Путь в командной строке: кавычки только там, где в пути есть пробел. */
@@ -418,7 +419,13 @@ const PINNED = [
  * Вынесено из проб, чтобы «пустая база — не красное» проверялось тестом, а не
  * только руками на одной машине.
  */
-export function classifyCatalogDb({ containerPresent, tablesCount, productsPresent }) {
+export function classifyCatalogDb({
+  containerPresent,
+  tablesCount,
+  productsPresent,
+  alembicVersion,
+  codeHead,
+}) {
   if (!containerPresent) {
     return {
       state: "absent",
@@ -437,7 +444,34 @@ export function classifyCatalogDb({ containerPresent, tablesCount, productsPrese
       detail: `база ${PROD_DB.database} не мигрирована: в public ${tablesCount} таблиц, но нет products`,
     };
   }
+  // Схема обязана быть на головной миграции репозитория: иначе шаги каталога
+  // читают несуществующие колонки (087+) и сверяются со старым срезом данных —
+  // это «база не мигрирована», а не дефект каталога.
+  if (codeHead && alembicVersion && alembicVersion !== codeHead) {
+    return {
+      state: "stale",
+      detail: `база ${PROD_DB.database} не мигрирована до головы: alembic ${alembicVersion}, в коде ${codeHead}`,
+    };
+  }
   return { state: "migrated", detail: `база ${PROD_DB.database} мигрирована` };
+}
+
+/** Head-ревизии из `backend/alembic/versions` без запуска alembic. */
+function repoAlembicHeads(root = ROOT) {
+  const dir = join(root, "backend", "alembic", "versions");
+  if (!existsSync(dir)) return null;
+  const revisions = new Set();
+  const revises = new Set();
+  for (const name of readdirSync(dir).filter((file) => file.endsWith(".py")).sort()) {
+    const text = readFileSync(join(dir, name), "utf8");
+    const revision = /^revision[^=]*=\s*["']([^"']+)["']/m.exec(text)?.[1];
+    if (!revision) continue;
+    revisions.add(revision);
+    const down = /^down_revision[^=]*=\s*(.+)$/m.exec(text)?.[1] ?? "";
+    for (const match of down.matchAll(/["']([^"']+)["']/g)) revises.add(match[1]);
+  }
+  const heads = [...revisions].filter((revision) => !revises.has(revision));
+  return heads.length ? heads.join(",") : null;
 }
 
 function probeProdDatabase() {
@@ -471,10 +505,19 @@ function probeProdDatabase() {
       detail: `psql в ${PROD_DB.container} не ответил на пробу products: ${tail(products.out, 3) || "нет вывода"}`,
     };
   }
+  const versions = psql("select version_num from alembic_version order by version_num");
+  if (versions.code !== 0) {
+    return {
+      state: "unreadable",
+      detail: `psql в ${PROD_DB.container} не ответил на пробу alembic_version: ${tail(versions.out, 3) || "нет вывода"}`,
+    };
+  }
   return classifyCatalogDb({
     containerPresent: true,
     tablesCount: count,
     productsPresent: products.out.trim() === "t",
+    alembicVersion: versions.out.trim() || "abs",
+    codeHead: repoAlembicHeads(),
   });
 }
 
@@ -686,12 +729,13 @@ function runStep(step, infraUp, strict) {
   }
   const started = Date.now();
   const command = withProjectPython(buildStepCommand(step, strict));
-  const { code, out, error } = shell(command, step.cwd, step.env || {});
+  const { code, stdout, stderr, error } = shell(command, step.cwd, step.env || {});
   const seconds = (Date.now() - started) / 1000;
-  if (error) return { status: "fail", seconds, reason: String(error.message), output: tail(out) };
+  const output = [tail(stdout, 8), tail(stderr, 8)].filter(Boolean).join("\n");
+  if (error) return { status: "fail", seconds, reason: String(error.message), output };
   return code === 0
     ? { status: "ok", seconds }
-    : { status: "fail", seconds, reason: `код ${code}${sharedDepsHint(step)}`, output: tail(out) };
+    : { status: "fail", seconds, reason: `код ${code}${sharedDepsHint(step)}`, output };
 }
 
 function main() {

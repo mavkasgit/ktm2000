@@ -152,3 +152,19 @@ test("classifyCatalogDb: нет контейнера / пустая / без pro
   assert.equal(migrated.state, "migrated");
   assert.equal(catalogDbOutcome(migrated), null);
 });
+
+test("classifyCatalogDb: отставшая миграция -> not-checked с ревизиями в причине", async () => {
+  const { classifyCatalogDb, catalogDbOutcome } = await import("../../scripts/gate.mjs");
+  const stale = classifyCatalogDb({
+    containerPresent: true,
+    tablesCount: 67,
+    productsPresent: true,
+    alembicVersion: "071_route_code_identity",
+    codeHead: "093_sh_profile_star_sku",
+  });
+  assert.equal(stale.state, "stale");
+  const outcome = catalogDbOutcome(stale);
+  assert.equal(outcome.status, "not-checked");
+  assert.match(outcome.detail, /071_route_code_identity/);
+  assert.match(outcome.detail, /093_sh_profile_star_sku/);
+});
