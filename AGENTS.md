@@ -176,16 +176,17 @@ backend-профиль и скрипты профилей. Сверка — `npm
 ## Локальный гейт — источник правды
 
 Готовность изменения определяет локальный
-гейт: `pre-commit` по staged-файлам и умный `pre-push`
-([`scripts/ci/pre-push-gate.mjs`](scripts/ci/pre-push-gate.mjs)). Branch protection
-`main` больше не требует PR и required checks — только запрет force-push и удаления.
+гейт: `pre-commit` (полный `gate:fast` + staged-проверки) и `pre-push` (полный
+герметичный `gate`). Branch protection `main` больше не требует PR и required
+checks — только запрет force-push и удаления.
 
-- `pre-commit`: ruff, eslint, typos, docs-links, guard-tree по staged-файлам.
+- `pre-commit`: полный `npm run gate:fast`, затем ruff, eslint, typos, docs-links,
+  guard-tree по staged-файлам.
 - `commit-msg`: `commitlint` — Conventional Commits до появления коммита;
-  merge-коммиты пропускаются.
-- `pre-push`: `git diff origin/main...HEAD` → скоуп `docs` / `backend` / `frontend` /
-  `full`; запускаются только герметичные шаги этого скоупа через
-  `npm run gate -- --only=… --strict` (для `full` — `--strict --no-data`). Шаги
+  merge/rebase пропускаются.
+- `pre-push`: полный герметичный `npm run gate -- --strict --no-data` (fast + full
+  без `data`/прод-БД и e2e) и `verify-sync`; скоуповый
+  `scripts/ci/pre-push-gate.mjs` из хука убран. Шаги
   `catalog-register` и `catalog-reviews` требуют живой прод-БД и storage: в
   pre-push они не входят, план печатает `data steps skipped`, а отсутствие или
   пустота стенда не требует обхода. Неизвестный путь, конфиги, обе зоны и
@@ -195,8 +196,8 @@ backend-профиль и скрипты профилей. Сверка — `npm
   только их. Без контейнера, при пустой или немигрированной базе шаг печатает
   `not-checked` с причиной, и только мигрированная БД с падающей проверкой
   красит гейт. Это не ослабление `--strict`: `missing` по-прежнему красный.
-- **Мелкий фикс:** коммит в `main`, `git push` — pre-push прогоняет затронутый
-  скоуп. Ветка и PR не нужны.
+- **Мелкий фикс:** коммит в `main`, `git push` — pre-push прогоняет полный
+  герметичный `npm run gate -- --strict --no-data` и `verify-sync`. Ветка и PR не нужны.
 - **Глубокая работа:** локальная ветка или отдельный worktree; перед merge в
   `main` — полный `npm run gate -- --strict` (data-шаги уже внутри), затем merge
   и push. `npm run gate:data` — когда нужна только проверка каталога.
@@ -243,7 +244,7 @@ deprecation-предупреждений в логе.
 
 - Тесты, типы, линтеры и сборки запускать **только через задачи**: `npm run gate`, `npm run test:pytest`, `npm run test:scripts`, `npm run --prefix frontend run typecheck|lint|test|build`. Они уже обёрнуты (включая шаг `ruff` гейта), отдельно `heavy` звать не нужно.
 - Голая тяжёлая команда без задачи — только `node scripts/heavy.mjs -- <команда>` (так же в скриптах и хуках).
-- Хук `pre-push` зовёт `scripts/ci/pre-push-gate.mjs`; тяжёлые шаги берут слот `heavy` по отдельности, поэтому на занятой машине push ждёт слот. `pre-commit` слот не берёт — там быстрые проверки по staged-файлам.
+- Хук `pre-push` зовёт полный герметичный `npm run gate -- --strict --no-data`; тяжёлые шаги берут слот `heavy` по отдельности, поэтому на занятой машине push ждёт слот. `pre-commit` гоняет `gate:fast` и быстрые staged-проверки.
 - Кто держит слоты: `node scripts/heavy.mjs --status`. Пул `default` — тесты, типы, линтеры, сборки; стенды Playwright считаются тем же ядром отдельно (`frontend/e2e/run-slots.mjs`, каталог `E2E_SEMAPHORE_DIR`, лимит `E2E_MAX_PARALLEL_RUNS`).
 - Настройки: `HEAVY_SLOTS` (по умолчанию четверть ядер), `HEAVY_DIR`, `HEAVY_POOL` (по умолчанию `default`), `HEAVY_TIMEOUT` (секунды), `HEAVY_ON_TIMEOUT` (`fail`/`run`), `HEAVY_LOG` (JSON-строка на ожидание). Вложенный вызов того же пула видит `HEAVY_HELD` и очередь не берёт; занятый слот называет `HEAVY_SLOT`.
 - При непустом `CI` (кроме `0`/`false`; пустая строка — локальная машина) очередь не берётся — для внешних раннеров.

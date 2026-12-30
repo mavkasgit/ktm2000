@@ -12,20 +12,21 @@
 
 | Хук | Команда | Что это |
 |-----|---------|---------|
-| `commit-msg` | `mise exec -- commitlint --edit {1}` | формат сообщения по `commitlint.config.mjs`; merge-коммиты пропускаются |
+| `commit-msg` | `mise exec -- commitlint --edit {1}` | формат сообщения по `commitlint.config.mjs`; merge/rebase пропускаются |
+| `pre-commit` | `npm run gate:fast` | контракт harness (`templates/gate/CONTRACT.md`): полный fast-ярус проекта |
 | `pre-commit` | `node scripts/guard-tree.mjs` | второй дом — `npm run doctor` (строка «своё дерево») |
 | `pre-commit` | `ruff check --no-fix {staged_files}` | шаг `ruff` гейта |
 | `pre-commit` | `eslint {staged_files}` | шаг `frontend-lint` гейта |
 | `pre-commit` | `npm run check:docs` | шаг `docs-links` гейта |
 | `pre-commit` | `typos` | шаг `typos` гейта: латинские опечатки, allowlist — `_typos.toml` |
-| `pre-push` | `node scripts/ci/pre-push-gate.mjs` | скоуп по `git diff origin/main...HEAD`: docs / backend / frontend / full |
+| `pre-push` | `npm run gate -- --strict --no-data` | полный герметичный гейт (fast + full, без `data`/прод-БД и e2e) |
 | `pre-push` | `node scripts/verify-sync.mjs … --optional` | синк shared-файлов с `../hrms`; без соседа — пропуск |
 
-Смарт-гейт вызывает `npm run gate -- --only=<шаги> --strict`, поэтому тяжёлые
-шаги берут слот `heavy` по отдельности (см. корневой `AGENTS.md`, «Тяжёлые
-команды»). На занятой машине pre-push ждёт слот — это нормальная цена
-последовательного гейта, а не повод пропустить проверку. `pre-commit` слот не
-берёт: ruff/eslint по staged-файлам, `check:docs` и `typos` — быстрые проверки.
+Скоуповый `scripts/ci/pre-push-gate.mjs` больше не вызывается хуком (остаётся
+устаревшим вспомогательным скриптом до отдельной чистки). Полный `npm run gate`
+сам берёт слоты `heavy` на тяжёлых шагах (см. корневой `AGENTS.md`, «Тяжёлые
+команды»); на занятой машине pre-push ждёт слот. `pre-commit` гоняет полный
+`gate:fast` (≤ 60 с) и лёгкие staged-проверки.
 
 ## Сообщение коммита: `commit-msg` на commitlint
 
@@ -77,7 +78,7 @@ npm run hooks:check     # что объявлено, что реально ус�
 
 ## Тулчейн под хуком: откуда берутся версии node и python
 
-`pre-push` зовёт `npm run gate:fast`, а в нём шаг `pins` сверяет **запущенные**
+`pre-push` зовёт `npm run gate -- --strict --no-data`, а в нём шаг `pins` сверяет **запущенные**
 `node` и `python` с `.nvmrc` и `.python-version`. Хук наследует `PATH` той
 оболочки, из которой позвали `git`: если mise не активирован, `node` берётся из
 глобальной установки, и push падает на `pins` строкой вида

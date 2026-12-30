@@ -18,12 +18,12 @@
 | `pins` | fast | фактические версии языков против pin-файлов и engines | pre-push, локальный гейт | да | prove-checks 2026-11-03 |
 | `registry` | fast | реестр инструментов против схем и закреплений | pre-push, локальный гейт | да | prove-checks 2026-11-03 |
 | `freshness` | fast | возраст закреплений реестра: пин-файла нет — fail, пин не смотрели >180 дн. — warn | pre-push, вручную с --online | только в strict и только по fail | prove-checks 2026-11-03 |
-| `docs-links` | fast | битые ссылки и карды документации | pre-commit, pre-push (docs) | да | prove-checks 2026-11-03 |
-| `docs-lint` | fast | структурные дефекты Markdown: fence без языка, списки, заголовки, битые относительные ссылки (rumdl, правила — `.rumdl.toml`) | pre-push (docs), локальный гейт | да | prove-checks 2026-11-20 |
-| `catalog-photos` | fast | каждое фото и чертёж (photo_full, photo_thumb, drawing_full) из реестра каталога есть в `assets/catalog-photos` (реестр и архив — в git, БД не нужна) | pre-push (docs), локальный гейт | да | prove-checks 2026-12-10 |
+| `docs-links` | fast | битые ссылки и карды документации | pre-commit, pre-push | да | prove-checks 2026-11-03 |
+| `docs-lint` | fast | структурные дефекты Markdown: fence без языка, списки, заголовки, битые относительные ссылки (rumdl, правила — `.rumdl.toml`) | pre-push, локальный гейт | да | prove-checks 2026-11-20 |
+| `catalog-photos` | fast | каждое фото и чертёж (photo_full, photo_thumb, drawing_full) из реестра каталога есть в `assets/catalog-photos` (реестр и архив — в git, БД не нужна) | pre-push, локальный гейт | да | prove-checks 2026-12-10 |
 | `catalog-register` | data | реестр профилей не отстал от прод-БД (отпечаток БД и `review.json`); размер, взятый из имени артикула, — красное | `npm run gate:data` | да на мигрированной прод-БД; без стенда, пустая или немигрированная — not-checked | prove-checks 2026-12-02 |
 | `catalog-reviews` | data | обзоры каталога: разметка ↔ карточка ↔ storage, алиасы, реестр ↔ каталог, кнопки фильтров ↔ теги карточек | `npm run gate:data` | да на мигрированной прод-БД; без стенда, пустая или немигрированная — not-checked | prove-checks 2026-12-02 |
-| `typos` | fast | латинские опечатки во всём дереве (allowlist — `_typos.toml` с причиной на запись; кириллица не проверяется — словарь английский) | pre-commit, pre-push (любой скоуп), локальный гейт | да | prove-checks 2026-12-01 |
+| `typos` | fast | латинские опечатки во всём дереве (allowlist — `_typos.toml` с причиной на запись; кириллица не проверяется — словарь английский) | pre-commit, pre-push, локальный гейт | да | prove-checks 2026-12-01 |
 | `adr-index` | fast | уникальность номеров ADR, шаблон заголовка, Дата/Статус | локальный гейт, docs scope | да | prove-checks 2026-11-03 |
 | `scripts-tests` | fast | юнит-тесты node-скриптов корня | локальный гейт | да | prove-checks 2026-11-03 |
 | `labels-check` | fast | сгенерированные подписи фронта сверены с бэкендом | локальный гейт, backend scope | да | prove-checks 2026-11-03 |
@@ -69,7 +69,8 @@ pre-push их не берут; полный `npm run gate` и `gate:e2e` вкл�
 
 | Команда | Состав | Ориентир по времени | Когда |
 |---------|--------|---------------------|-------|
-| `npm run gate:fast` | 22 герметичных шага яруса fast | бюджет 60 с | `pre-commit` по staged-файлам; шаги fast — внутри `pre-push` по скоупу |
+| `npm run gate:fast` | герметичные шаги яруса fast | бюджет 60 с | `pre-commit` (полный fast-ярус + staged-проверки) |
+| `npm run gate -- --strict --no-data` | fast/full без data | минуты | `pre-push` (полный герметичный гейт) |
 | `npm run gate` | fast/full + tests и data-шаги (data может быть `not-checked`) | минуты | перед merge |
 | `npm run gate:data` | только `catalog-register` и `catalog-reviews` | секунды при живом стенде | когда нужно проверить только реестр и обзоры каталога по прод-БД |
 | `npm run gate:e2e` | полный + Playwright smoke + data-шаги | минуты плюс слот семафора | отдельно: поднимает свой стенд |
@@ -109,17 +110,12 @@ protection `main` только запрещает force-push и удаление
 жёсткий запрет обхода для агентов и единственный критерий готовности — exit
 code гейта.
 
-`pre-commit` остаётся быстрым и работает по staged-файлам (ruff, eslint,
-docs-links, guard-tree, typos). `pre-push`
-([`scripts/ci/pre-push-gate.mjs`](../../scripts/ci/pre-push-gate.mjs)) смотрит
-`git diff origin/main...HEAD` (fallback — `main`) и запускает только шаги
-затронутой зоны:
-
-| Diff | Скоуп | Что бежит | Замер |
-|------|-------|-----------|-------|
-| `docs/**`, `**.md` | `docs` | `docs-links`, `docs-lint`, `typos`, `adr-index`, `catalog-photos` | ~2 с |
-| `backend/**` | `backend` | `pins`, `ruff`, `typos`, `backend-tests`, `backend-test-count`, `test-hygiene`, `labels-check`, `seeds-validate`, `profile-settings-manifest` | ~4,5 мин |
-| `frontend/**` | `frontend` | `pins`, `typos`, `frontend-types`, `frontend-types-e2e`, `frontend-lint`, `frontend-unit`, `frontend-test-count`, `frontend-build`, `reactuse-diff`, `modern-web`, `dev-deps` | ~3 мин |
+`pre-commit` по контракту harness (`templates/gate/CONTRACT.md`) запускает полный
+`npm run gate:fast` и лёгкие staged-проверки (ruff, eslint, docs-links,
+guard-tree, typos). `pre-push` запускает полный герметичный
+`npm run gate -- --strict --no-data` (fast + full, без `data`/прод-БД и e2e) и
+`verify-sync`; скоуповый `scripts/ci/pre-push-gate.mjs` из хука убран и остаётся
+устаревшим вспомогательным скриптом до отдельной чистки.
 | обе зоны, `.github/**`, `scripts/**`, зависимости, неизвестный путь, нет базы | `full` | полный `npm run gate -- --strict --no-data` (data-шаги пропускаются) | ~7,6 мин |
 
 Замеры — 2026-11-20 на этой машине. `alembic-drift` локально не запускается
@@ -136,8 +132,8 @@ docs-links, guard-tree, typos). `pre-push`
 | | Мелкий фикс | Глубокая работа |
 |---|---|---|
 | Где | прямо в `main` | локальная ветка или worktree |
-| Коммит | `pre-commit` по staged-файлам | то же |
-| Push | умный `pre-push`: только скоуп правки | `npm run gate -- --strict` до merge, затем merge в `main` и push (pre-push прогонит full) |
+| Коммит | `pre-commit`: `gate:fast` + staged-проверки | то же |
+| Push | `pre-push`: полный герметичный `gate --strict --no-data` | `npm run gate -- --strict` до merge, затем merge в `main` и push (pre-push прогонит герметичный full) |
 | Время | ~2 с (docs) … ~4,5 мин (backend) | ~7,6 мин один раз перед merge |
 
 Мелкий фикс по коду — это не «пропустить проверки»: бегут все шаги затронутой
@@ -241,10 +237,10 @@ docs-links, guard-tree, typos). `pre-push`
 
 ## Хуки — основной гейт
 
-`lefthook.yml` навешивает на pre-commit ruff, eslint, docs-links и guard-tree по
-staged-файлам и typos по всему дереву (0,3 с), на commit-msg —
-`commitlint` (Conventional Commits, merge-коммиты
-пропускаются), на pre-push — `scripts/ci/pre-push-gate.mjs` (скоуп по diff) плюс
+`lefthook.yml` навешивает на pre-commit полный `npm run gate:fast`, затем ruff,
+eslint, docs-links и guard-tree по staged-файлам и typos по всему дереву, на
+commit-msg — `commitlint` (Conventional Commits, merge/rebase пропускаются), на
+pre-push — полный герметичный `npm run gate -- --strict --no-data` плюс
 `verify:sync`. Это не «удобство»: именно этот прогон решает, готово ли изменение.
 
 Честная граница: хук обходится одной клавиатурой, поэтому «100%» держится на
