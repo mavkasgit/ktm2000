@@ -1,15 +1,5 @@
 {
   "steps": {
-    "docs-sync": {
-      "proven_at": "2026-12-30",
-      "note": "переименовать шаг в карте защит, не трогая STEPS — сверка обязана покраснеть",
-      "how": "npm run prove-checks -- --only=docs-sync"
-    },
-    "canon-check": {
-      "proven_at": "2026-12-30",
-      "note": "ручная правка канонической копии scripts/modern-web.mjs расходится с scripts/gate-canon.json",
-      "how": "npm run prove-checks -- --only=canon-check"
-    },
     "labels-check": {
       "proven_at": "2026-11-03",
       "note": "сгенерированный файл правится руками — сверка обязана покраснеть",
@@ -169,6 +159,18 @@
       "becomes_possible": "когда report-only снимается и шаг отдаёт ненулевой код на находке: тогда пробник вносит мёртвый импорт в тест и требует красного выхода именно от test-hygiene",
       "reviewed": "2026-11-20",
       "expires": "2027-05-01"
+    },
+    "docs-sync": {
+      "reason": "канонический check-docs проверен fixtures-тестами harness; отдельного пробника PROBES в ktm2000 пока нет",
+      "becomes_possible": "когда канонический check-docs получит пробник в ktm2000 или общий набор пробников канона",
+      "reviewed": "2026-12-30",
+      "expires": "2027-06-30"
+    },
+    "canon-check": {
+      "reason": "канонический check-canon проверен fixtures-тестами harness и шагом gates-sync; отдельного пробника PROBES в ktm2000 пока нет",
+      "becomes_possible": "когда канонический check-canon получит пробник в ktm2000 или общий набор пробников канона",
+      "reviewed": "2026-12-30",
+      "expires": "2027-06-30"
     }
   },
   "updated": "2026-12-10"
