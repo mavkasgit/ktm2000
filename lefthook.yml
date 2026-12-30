@@ -15,6 +15,10 @@
 pre-commit:
   parallel: true
   commands:
+    gate-fast:
+      # Контракт хуков (harness/templates/gate/CONTRACT.md): pre-commit — полный
+      # fast-ярус проекта (npm run gate:fast, бюджет ≤ 60 с), read-only.
+      run: npm run gate:fast
     guard-tree:
       # Единственная команда здесь, которой нет в гейте: вопрос «в чужое ли дерево
       # пишет этот коммит» имеет смысл только в момент коммита, а не прогона тестов.
@@ -65,12 +69,9 @@ pre-push:
       # пропускается с сообщением, иначе хук блокировал бы любой push.
       run: node scripts/verify-sync.mjs --other ../hrms --baseline scripts/sync-baseline.json --optional
     local-gate:
-      # Основной гейт KTM. Смотрит `git diff origin/main...HEAD` и запускает
-      # только шаги затронутой зоны: docs -> документация, backend -> pytest,
-      # frontend -> vitest/build, конфиги/обе зоны -> полный `npm run gate`.
+      # Контракт хуков (harness/templates/gate/CONTRACT.md): pre-push — полный
+      # герметичный гейт (fast + full, без data/прод-БД и без e2e). Скоуповый
+      # pre-push-gate.mjs больше не вызывает хук: полный прогон надёжнее.
       # Слоты `heavy` берёт сам gate на тяжёлых шагах.
-      #
-      # stdin нужен, чтобы отличить push ветки от push тега/удаления.
       # Обход (`--no-verify`, `LEFTHOOK=0`) агенту запрещён — AGENTS.md.
-      run: node scripts/ci/pre-push-gate.mjs
-      use_stdin: true
+      run: npm run gate -- --strict --no-data

@@ -1,0 +1,19 @@
+{
+  "project": "ktm2000",
+  "stepsModule": "scripts/gate.mjs",
+  "docs": {
+    "gates": "docs/quality/gates.md",
+    "markers": ["<!-- gates-steps:start -->", "<!-- gates-steps:end -->"],
+    "proofs": "none",
+    "ignore": ["alembic-drift", "e2e-smoke"]
+  },
+  "registry": {
+    "tools": "tools.json",
+    "format": "ktm"
+  },
+  "proven": {
+    "format": "ktm",
+    "file": "docs/quality/proven-checks.json"
+  },
+  "lock": "scripts/gate-canon.json"
+}

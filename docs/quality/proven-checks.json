@@ -1,5 +1,15 @@
 {
   "steps": {
+    "docs-sync": {
+      "proven_at": "2026-12-30",
+      "note": "переименовать шаг в карте защит, не трогая STEPS — сверка обязана покраснеть",
+      "how": "npm run prove-checks -- --only=docs-sync"
+    },
+    "canon-check": {
+      "proven_at": "2026-12-30",
+      "note": "ручная правка канонической копии scripts/modern-web.mjs расходится с scripts/gate-canon.json",
+      "how": "npm run prove-checks -- --only=canon-check"
+    },
     "labels-check": {
       "proven_at": "2026-11-03",
       "note": "сгенерированный файл правится руками — сверка обязана покраснеть",

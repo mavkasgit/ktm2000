@@ -49,7 +49,19 @@ const PROD_DB = {
   database: process.env.KTM_PROD_DB || "ktm2000_prod",
 };
 
-const STEPS = [
+export const STEPS = [
+  {
+    name: "docs-sync",
+    tier: "fast",
+    command: "node scripts/check-docs.mjs",
+    what: "шаг в STEPS без строки в docs/quality/gates.md или строка без шага",
+  },
+  {
+    name: "canon-check",
+    tier: "fast",
+    command: "node scripts/check-canon.mjs",
+    what: "канонические копии гейта разошлись с scripts/gate-canon.json (sha256)",
+  },
   {
     name: "pins",
     tier: "fast",
