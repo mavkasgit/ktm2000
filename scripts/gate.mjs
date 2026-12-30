@@ -731,7 +731,9 @@ function runStep(step, infraUp, strict) {
   const command = withProjectPython(buildStepCommand(step, strict));
   const { code, stdout, stderr, error } = shell(command, step.cwd, step.env || {});
   const seconds = (Date.now() - started) / 1000;
-  const output = [tail(stdout, 8), tail(stderr, 8)].filter(Boolean).join("\n");
+  // Хвост stdout шире, чем у stderr: npm-уведомления в stderr вытесняли из
+  // старого общего хвоста строку с сутью ошибки (`ошибок ESLint: N`).
+  const output = [tail(stdout, 30), tail(stderr, 10)].filter(Boolean).join("\n");
   if (error) return { status: "fail", seconds, reason: String(error.message), output };
   return code === 0
     ? { status: "ok", seconds }
