@@ -65,7 +65,7 @@
       "name": "Ruff",
       "repo": "astral-sh/ruff",
       "category": "linter",
-      "version": "0.17.6",
+      "version": "0.17.8",
       "pinned_in": "backend/requirements-dev.txt",
       "runs_at": [
         "gate",
@@ -168,7 +168,7 @@
       "name": "ESLint",
       "repo": "eslint/eslint",
       "category": "linter",
-      "version": "^10.16.0",
+      "version": "^10.17.0",
       "pinned_in": "frontend/package.json",
       "runs_at": [
         "gate",
@@ -215,7 +215,7 @@
       "name": "Playwright",
       "repo": "microsoft/playwright",
       "category": "e2e",
-      "version": "^1.65.2",
+      "version": "^1.66.1",
       "pinned_in": "frontend/package.json",
       "runs_at": [
         "gate",
@@ -246,7 +246,7 @@
       "name": "pytest-xdist",
       "repo": "pytest-dev/pytest-xdist",
       "category": "test-runner",
-      "version": "3.8.0",
+      "version": "3.9.0",
       "pinned_in": "backend/requirements-dev.txt",
       "runs_at": [
         "gate",
@@ -276,7 +276,7 @@
       "name": "pytest-testmon",
       "repo": "tarpas/pytest-testmon",
       "category": "test-runner",
-      "version": "2.4.1",
+      "version": "2.4.2",
       "pinned_in": "backend/requirements-dev.txt",
       "runs_at": [
         "manual"
@@ -290,7 +290,7 @@
       "name": "Alembic",
       "repo": "sqlalchemy-org/alembic",
       "category": "migration",
-      "version": ">=1.13.0",
+      "version": ">=1.20.1",
       "pinned_in": "backend/requirements.txt",
       "runs_at": [
         "ci",
@@ -366,7 +366,7 @@
       "name": "Lefthook",
       "repo": "evilmartians/lefthook",
       "category": "hook",
-      "version": "^2.2.4",
+      "version": "^2.3.2",
       "pinned_in": "package.json",
       "runs_at": [
         "commit",
