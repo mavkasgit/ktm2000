@@ -13,7 +13,10 @@
   },
   "proven": {
     "format": "ktm",
-    "file": "docs/quality/proven-checks.json"
+    "file": "docs/quality/proven-checks.json",
+    "probes": "scripts/prove-probes.mjs",
+    "coverageModule": "scripts/proof-coverage-core.mjs",
+    "gate": ["scripts/gate.mjs", "--only={step}"]
   },
   "lock": "scripts/gate-canon.json"
 }
