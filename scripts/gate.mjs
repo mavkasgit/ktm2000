@@ -1,649 +1,103 @@
 #!/usr/bin/env node
-// Единая точка входа локальной проверки (#351).
-//
-// Два класса шагов:
-//   герметичные — не зависят от чужих данных и живут в ярусах:
-//     gate:fast  — то, что обязаны проходить до коммита (бюджет ≤ 60 с)
-//     gate       — fast + тесты (юниты backend и frontend)
-//     gate:e2e   — Playwright smoke (отдельно: берёт слот семафора и свой стенд)
-//   data       — требуют живой прод-БД и storage (реестр и обзоры каталога);
-//                в pre-push и gate:fast не входят, только `gate:data`.
-//
-// Шаг, которого нет локально, печатается как `missing` — молча опущенных
-// проверок гейт не делает (#351, критерий д).
-
+// Тонкая обёртка гейта ktm2000: шаги и проверки — gate.steps.mjs, CLI/прогон/
+// JSON — канонический движок gate-engine.mjs (ADR-023, фаза 2).
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { DATA_STEPS } from "./ci/changed-scopes.mjs";
-import { buildStepCommand } from "./gate-command-core.js";
-import { checkProofCoverage, summarize } from "./proof-coverage-core.mjs";
-import { resolvePython } from "./python-core.js";
-import { isInside } from "./worktree-deps-core.mjs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-/**
- * Шаги `pins`, `seeds-validate`, `profile-settings-manifest` и `compose-audit`
- * зовут `python`. В смешанной сессии первым в PATH оказывается интерпретатор
- * соседнего проекта, и гейт краснел на зелёном дереве (T-384) — поэтому здесь
- * один раз резолвится `backend/.venv` проекта, а PATH остаётся запасным путём.
- */
-const PYTHON = resolvePython({ root: ROOT });
+import { gateEngine } from "./gate-engine.mjs";
+import { buildStepCommand } from "./gate-command-core.js";
+
+const { isMainModule, runGate } = gateEngine;
+import { DATA_STEPS } from "./ci/changed-scopes.mjs";
+import { checkProofCoverage, summarize } from "./proof-coverage-core.mjs";
+import * as project from "./gate.steps.mjs";
+
+export const STEPS = project.STEPS;
+export const classifyCatalogDb = project.classifyCatalogDb;
+export const catalogDbOutcome = project.catalogDbOutcome;
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const ALL_STEPS = [...project.STEPS, project.E2E_STEP];
+const TIER_ORDER = { fast: 0, full: 1, e2e: 2 };
+const DATA_SKIP_REASON = "not-checked — data steps are not part of pre-push (npm run gate:data)";
 const GATES_SHEET = "docs/quality/gates.md";
 const PROVEN_SHEET = "docs/quality/proven-checks.json";
 const GATES_BLOCK = /<!-- gates-steps:start -->([\s\S]*?)<!-- gates-steps:end -->/;
 
-/** Прод-БД, из которой читают шаги каталога. Имя контейнера — из INFRA, чтобы
- *  проба «контейнер жив» и `psql` не расходились при `KTM_PROD_CONTAINER`. */
-const PROD_CONTAINER = process.env.KTM_PROD_CONTAINER || "ktm2000-postgres-prod";
-const INFRA = {
-  "test-postgres": { container: "ktm2000-postgres-test", hint: "npm run test:db:up" },
-  "dev-postgres": { container: "ktm2000-postgres", hint: "docker compose --env-file .env.dev -f infra/compose/docker-compose.dev.yml up -d" },
-  "prod-postgres": { container: PROD_CONTAINER, hint: "docker compose --env-file .env.prod -f infra/compose/docker-compose.prod.yml up -d (прод-БД и storage живут только на dev-машине)" },
-};
-
-const PROD_DB = {
-  container: INFRA["prod-postgres"].container,
-  user: process.env.KTM_PROD_USER || "ktm2000_user",
-  database: process.env.KTM_PROD_DB || "ktm2000_prod",
-};
-
-export const STEPS = [
-  {
-    name: "docs-sync",
-    tier: "fast",
-    command: "node scripts/check-docs.mjs",
-    what: "шаг в STEPS без строки в docs/quality/gates.md или строка без шага",
-  },
-  {
-    name: "canon-check",
-    tier: "fast",
-    command: "node scripts/check-canon.mjs",
-    what: "канонические копии гейта разошлись с scripts/gate-canon.json (sha256)",
-  },
-  {
-    name: "pins",
-    tier: "fast",
-    check: checkPins,
-    // Ловит локальную машину, где PATH разошёлся с pin-файлами (.nvmrc,
-    // .python-version, engines).
-    what: " фактические версии языков против pin-файлов",
-  },
-  {
-    name: "registry",
-    tier: "fast",
-    command: "node scripts/check-registry.mjs",
-    what: " реестр инструментов против схем и закреплений",
-  },
-  {
-    name: "freshness",
-    tier: "fast",
-    command: "node scripts/freshness.js",
-    honorsStrict: true,
-    what: " как давно смотрели в пины реестра (локально; версии апстрима — только с --online)",
-  },
-  {
-    name: "docs-links",
-    tier: "fast",
-    command: "npm run check:docs",
-    what: " битые ссылки и карды документации",
-  },
-  {
-    name: "adr-index",
-    tier: "fast",
-    command: "npm run check:adr",
-    what: " номера ADR уникальны, у каждого — Дата и Статус",
-  },
-  {
-    name: "docs-lint",
-    tier: "fast",
-    // Скан всего дерева, а не staged-файлов: прогон 58 мс (2026-11-20), поэтому
-    // дешевле проверять корпус целиком, чем зависеть от того, что попало в индекс.
-    // rumdl ставится через mise — шаг живёт в локальном гейте и pre-push.
-    command: "rumdl check .",
-    tool: "rumdl",
-    what: " структурные дефекты Markdown (fences без языка, списки, заголовки) и битые относительные ссылки",
-  },
-  {
-    name: "catalog-photos",
-    tier: "fast",
-    // Герметично: реестр и архив фото лежат в git, БД и storage не нужны.
-    // Поэтому шаг входит и в docs-скоуп pre-push, в отличие от data-шагов.
-    command: "node scripts/check-catalog-photos.mjs --strict",
-    what: " каждое фото и чертёж из реестра каталога есть в assets/catalog-photos",
-  },
-  {
-    name: "catalog-register",
-    tier: "data",
-    // Источник прод-БД и storage есть только на dev-машине (ADR-0078).
-    // Шаг зависит от чужих данных, поэтому в pre-push и gate:fast
-    // не входит: без контейнера он говорит «не проверено», а не притворяется
-    // защитой, которой здесь нет.
-    check: () =>
-      catalogCheck("python scripts/build-profile-register.py --check", "реестр профилей"),
-    what: " реестр профилей не отстал от прод-БД (отпечаток БД и review.json)",
-  },
-  {
-    name: "catalog-reviews",
-    tier: "data",
-    // Тот же класс данных, что у `catalog-register`.
-    // Проверка рендера ловит кнопку фильтра, которая обещает карточки, но не
-    // находит их по тегам (поймано вручную 2026-12-02).
-    check: () =>
-      catalogCheck("python scripts/build-catalog-reviews.py --check", "обзоры каталога"),
-    what: " обзоры каталога: разметка ↔ карточка ↔ storage, кнопки фильтров ↔ теги",
-  },
-  {
-    name: "typos",
-    tier: "fast",
-    // Скан всего дерева: 0,3 с (2026-12-01), поэтому дешевле проверять корпус
-    // целиком, чем зависеть от того, что попало в индекс. Проверяется только
-    // латиница (словарь typos английский); allowlist доменных слов и
-    // транслитераций — `_typos.toml`, с причиной на каждую запись.
-    // typos ставится через mise — шаг живёт в локальном гейте и pre-push.
-    command: "typos",
-    tool: "typos",
-    what: " латинские опечатки во всём дереве (_typos.toml — allowlist с причиной)",
-  },
-  {
-    name: "scripts-tests",
-    tier: "fast",
-    command: "npm run test:scripts",
-    what: " юнит-тесты node-скриптов корня",
-  },
-  {
-    name: "labels-check",
-    tier: "fast",
-    command: "npm run gen:labels:check",
-    cwd: "backend",
-    what: " сгенерированные подписи фронта сверены с бэкендом",
-  },
-  {
-    name: "seeds-validate",
-    tier: "fast",
-    command: "python scripts/validate_seeds.py",
-    cwd: "backend",
-    tool: "python",
-    what: " сиды справочников внутренне непротиворечивы",
-  },
-  {
-    name: "profile-settings-manifest",
-    tier: "fast",
-    command: "python scripts/verify-profile-settings.py verify --strict",
-    tool: "python",
-    what: " манифест профилей настроек совпадает с кодом",
-  },
-  {
-    name: "compose-audit",
-    tier: "fast",
-    command: "python backend/scripts/audit_compose.py --strict",
-    tool: "python",
-    // compose — локальный стенд.
-    what: " потолки логов, healthcheck и restart-политика во всех compose-файлах",
-  },
-  {
-    name: "osv-allowlist",
-    tier: "fast",
-    // Сам скан зависимостей запускается вручную (#369): находить новую CVE
-    // может любой день. Блокирует решение: исключение без причины или с
-    // прошедшей датой пересмотра.
-    command: "node scripts/osv-allowlist.mjs --check",
-    what: " датированные исключения аудита зависимостей (.github/osv-allowlist.json)",
-  },
-  {
-    name: "test-hygiene",
-    tier: "fast",
-    command: "npm run test:hygiene",
-    what: " в тестах нет мёртвых импортов",
-  },
-  {
-    name: "backend-test-count",
-    tier: "fast",
-    command: "node scripts/test-count.js --only=backend",
-    what: " pytest-набор не меньше записанного (тесты нельзя удалять молча)",
-  },
-  {
-    name: "ruff",
-    tier: "fast",
-    command: "node scripts/heavy.mjs -- ruff check backend",
-    tool: "ruff",
-    what: " линтер backend",
-  },
-  {
-    name: "frontend-types",
-    tier: "fast",
-    command: "npm run typecheck",
-    cwd: "frontend",
-    what: " типы продакшн-кода фронта",
-  },
-  {
-    name: "frontend-types-e2e",
-    tier: "fast",
-    command: "npm run typecheck:e2e",
-    cwd: "frontend",
-    file: "frontend/tsconfig.e2e.json",
-    what: " типы e2e-спек (без этого шага спеки проверяются только прогоном)",
-  },
-  {
-    name: "frontend-lint",
-    tier: "fast",
-    command: "npm run lint:ratchet",
-    what: " ESLint: архитектурные границы FSD (ошибки) и потолок предупреждений (рэтчет)",
-  },
-  {
-    name: "modern-web",
-    tier: "full",
-    command: "node scripts/modern-web.mjs",
-    // baseline-ратчет живёт в pre-push (фронтовый скоуп) и локальном гейте.
-    what: " новые legacy-паттерны веб-платформы сверх базлайна docs/quality/modern-web-baseline.json",
-  },
-  {
-    name: "reactuse-diff",
-    tier: "fast",
-    command: "node scripts/reactuse-diff.mjs",
-    // Ловит новые примитивы в диффе ветки, пока агент ещё может всё поправить,
-    // — это шаг pre-push.
-    what: " новые ручные примитивы (matchMedia, clipboard, observers) вместо @siberiacancode/reactuse",
-  },
-  {
-    name: "backend-tests",
-    tier: "full",
-    command: "npm run test:pytest",
-    infra: "test-postgres",
-    what: " pytest backend (создаёт свою БД)",
-  },
-  {
-    name: "frontend-unit",
-    tier: "full",
-    command: "npm test -- --coverage",
-    cwd: "frontend",
-    what: " vitest с покрытием",
-  },
-  {
-    name: "frontend-test-count",
-    tier: "full",
-    command: "node scripts/test-count.js --only=frontend",
-    what: " vitest-набор не меньше записанного (минута на сбор, поэтому не в fast)",
-  },
-  {
-    name: "frontend-build",
-    tier: "full",
-    // Сборка + порог в одном шаге: порог читает dist/, и без свежей сборки он
-    // мерил бы вчерашний пакет. `bundle:update` — отдельная команда человека:
-    // гейт порог не двигает (#364).
-    command: "npm --prefix frontend run build && node scripts/bundle-size.mjs",
-    what: " сборка фронта и порог начального пакета (raw + gzip из dist/index.html)",
-  },
-  {
-    name: "dev-deps",
-    tier: "full",
-    command: "node scripts/check-dev-deps.js",
-    honorsStrict: true,
-    what: " мёртвые dev-зависимости фронтенда (зовёт git ls-files и node_modules, поэтому не в fast)",
-  },
-];
-
-/**
- * Проверки, которые не запускаются автоматически в общем гейте. Причина не
- * лень: `alembic upgrade head` на dev-БД меняет базу живого стенда владельца, а
- * дрейф миграций обязан проверяться на клоне стенда — за этим #379.
- * Гейт печатает каждую строкой `not-run`, чтобы зелёный итог не читался как
- * «проверено всё» (#351, критерий д).
- */
-const NOT_RUN = [
-  {
-    name: "alembic-drift",
-    reason: "накатывает миграции на dev-БД живого стенда; локально — после #379 (клон стенда)",
-  },
-  {
-    name: "e2e-smoke",
-    reason: "берёт слот машинного семафора и свой стенд; отдельный ярус `npm run gate:e2e`",
-  },
-];
-
-const E2E_STEP = {
-  name: "e2e-smoke",
-  tier: "e2e",
-  command: "npm --prefix frontend run test:e2e:smoke -- --retries=0",
-  infra: "test-postgres",
-  what: " Playwright smoke на своём клоне базы",
-  // e2e-контракт: Playwright при непустом CI включает retries: 2 и прячет флейки.
-  env: { CI: "" },
-};
-
-/**
- * `data` — не ярус и не следующий шаг после `full`: это класс шагов на прод-БД.
- * `fast` и pre-push его не берут; `full` и `e2e` добавляют, потому что
- * `catalogCheck` сам честно вернёт `not-checked` без живого стенда. Отдельный
- * `--data` оставляет только эти шаги.
- */
-const TIER_ORDER = { fast: 0, full: 1, e2e: 2 };
-
-function parseArgs(argv) {
-  const args = {
-    tier: "full",
-    json: false,
-    strict: false,
-    only: null,
-    keepGoing: true,
-    dryRun: false,
-    data: false,
-    noData: false,
-  };
-  for (const raw of argv) {
-    if (raw === "--fast" || raw === "fast") args.tier = "fast";
-    else if (raw === "--json") args.json = true;
-    else if (raw === "--strict") args.strict = true;
-    else if (raw === "--e2e" || raw === "e2e") args.tier = "e2e";
-    else if (raw === "--all") args.tier = "e2e";
-    else if (raw === "--data" || raw === "data") {
-      args.tier = "data";
-      args.data = true;
-    } else if (raw === "--no-data") args.noData = true;
-    else if (raw === "--dry-run") args.dryRun = true;
-    else if (raw.startsWith("--only=")) args.only = raw.slice("--only=".length).split(",").filter(Boolean);
-    else if (raw === "--help" || raw === "-h") args.help = true;
-    else throw new Error(`Неизвестный аргумент: ${raw}`);
-  }
-  return args;
-}
-
-function shell(command, cwd, env) {
-  const result = spawnSync(command, {
-    cwd: join(ROOT, cwd || "."),
-    encoding: "utf8",
-    shell: true,
-    env: { ...process.env, ...env },
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  const stdout = result.stdout || "";
-  const stderr = result.stderr || "";
-  return { code: result.status ?? 1, out: `${stdout}${stderr}`, stdout, stderr, error: result.error };
-}
-
-/** Путь в командной строке: кавычки только там, где в пути есть пробел. */
-function quotePath(path) {
-  return /\s/.test(path) ? `"${path}"` : path;
-}
-
-/**
- * Команда шага, начинающаяся с `python`, идёт через интерпретатор проекта.
- * Подстановка префиксная: `npm run …` и `node …` шаги не затрагиваются, а для
- * шагов, где python зовётся внутри npm-скрипта, он резолвится там же, где
- * объявлен (например, `backend-test-count` — в `scripts/test-count.js`).
- */
-function withProjectPython(command) {
-  return command.replace(/^python(?=\s|$)/, quotePath(PYTHON.exe));
-}
-
-/** Чем гейт запускает python — видно в шапке, а не догадкой о PATH. */
-function pythonLabel() {
-  return PYTHON.source === "venv" ? "backend/.venv" : `${PYTHON.exe} (PATH)`;
-}
-
-function tail(text, lines = 15) {
-  const all = text.split(/\r?\n/).filter((l) => l.trim() !== "");
-  return all.slice(-lines).join("\n");
-}
-
-function git(...args) {
-  const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
-  return r.status === 0 ? r.stdout.trim() : "";
-}
-
-function probeInfra() {
-  const names = new Set(
-    (shell("docker ps --format \"{{.Names}}\"", ".", {}).out || "")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean),
-  );
-  return (key) => names.has(INFRA[key].container);
-}
-
-function probeTool(step) {
-  if (!step.tool) return true;
-  const tool = step.tool === "python" ? quotePath(PYTHON.exe) : step.tool;
-  return shell(`${tool} --version`, ".", {}).code === 0;
-}
-
-/** Версия языка живёт в pin-файле; `engines` в package.json обязан с ним совпадать. */
-const PINNED = [
-  { label: "node", file: ".nvmrc", command: "node -v" },
-  { label: "python", file: ".python-version", command: `${quotePath(PYTHON.exe)} -V` },
-];
-
-/**
- * Чистое правило состояний прод-БД: только `migrated` разрешает реальный прогон.
- * Вынесено из проб, чтобы «пустая база — не красное» проверялось тестом, а не
- * только руками на одной машине.
- */
-export function classifyCatalogDb({
-  containerPresent,
-  tablesCount,
-  productsPresent,
-  alembicVersion,
-  codeHead,
-}) {
-  if (!containerPresent) {
-    return {
-      state: "absent",
-      detail: "нет ktm2000-postgres-prod (прод-БД и storage живут на dev-машине)",
-    };
-  }
-  if (tablesCount === 0) {
-    return {
-      state: "empty",
-      detail: `база ${PROD_DB.database} пуста: в public 0 таблиц (миграции не накатаны)`,
-    };
-  }
-  if (!productsPresent) {
-    return {
-      state: "unmigrated",
-      detail: `база ${PROD_DB.database} не мигрирована: в public ${tablesCount} таблиц, но нет products`,
-    };
-  }
-  // Схема обязана быть на головной миграции репозитория: иначе шаги каталога
-  // читают несуществующие колонки (087+) и сверяются со старым срезом данных —
-  // это «база не мигрирована», а не дефект каталога.
-  if (codeHead && alembicVersion && alembicVersion !== codeHead) {
-    return {
-      state: "stale",
-      detail: `база ${PROD_DB.database} не мигрирована до головы: alembic ${alembicVersion}, в коде ${codeHead}`,
-    };
-  }
-  return { state: "migrated", detail: `база ${PROD_DB.database} мигрирована` };
-}
-
-/** Head-ревизии из `backend/alembic/versions` без запуска alembic. */
-function repoAlembicHeads(root = ROOT) {
-  const dir = join(root, "backend", "alembic", "versions");
-  if (!existsSync(dir)) return null;
-  const revisions = new Set();
-  const revises = new Set();
-  for (const name of readdirSync(dir).filter((file) => file.endsWith(".py")).sort()) {
-    const text = readFileSync(join(dir, name), "utf8");
-    const revision = /^revision[^=]*=\s*["']([^"']+)["']/m.exec(text)?.[1];
-    if (!revision) continue;
-    revisions.add(revision);
-    const down = /^down_revision[^=]*=\s*(.+)$/m.exec(text)?.[1] ?? "";
-    for (const match of down.matchAll(/["']([^"']+)["']/g)) revises.add(match[1]);
-  }
-  const heads = [...revisions].filter((revision) => !revises.has(revision));
-  return heads.length ? heads.join(",") : null;
-}
-
-function probeProdDatabase() {
-  if (!probeInfra()("prod-postgres")) {
-    return classifyCatalogDb({ containerPresent: false, tablesCount: 0, productsPresent: false });
-  }
-  const psql = (sql) =>
-    shell(
-      `docker exec ${PROD_DB.container} psql -U ${PROD_DB.user} -d ${PROD_DB.database} -A -t -c "${sql}"`,
-      ".",
-      {},
-    );
-  const tables = psql("select count(*) from information_schema.tables where table_schema='public'");
-  if (tables.code !== 0) {
-    return {
-      state: "unreadable",
-      detail: `psql в ${PROD_DB.container} не ответил: ${tail(tables.out, 3) || "нет вывода"}`,
-    };
-  }
-  const count = Number(tables.out.trim());
-  if (!Number.isInteger(count)) {
-    return { state: "unreadable", detail: `не разобрать число таблиц в public: ${tables.out.trim()}` };
-  }
-  if (count === 0) {
-    return classifyCatalogDb({ containerPresent: true, tablesCount: 0, productsPresent: false });
-  }
-  const products = psql("select to_regclass('public.products') is not null");
-  if (products.code !== 0) {
-    return {
-      state: "unreadable",
-      detail: `psql в ${PROD_DB.container} не ответил на пробу products: ${tail(products.out, 3) || "нет вывода"}`,
-    };
-  }
-  const versions = psql("select version_num from alembic_version order by version_num");
-  if (versions.code !== 0) {
-    return {
-      state: "unreadable",
-      detail: `psql в ${PROD_DB.container} не ответил на пробу alembic_version: ${tail(versions.out, 3) || "нет вывода"}`,
-    };
-  }
-  return classifyCatalogDb({
-    containerPresent: true,
-    tablesCount: count,
-    productsPresent: products.out.trim() === "t",
-    alembicVersion: versions.out.trim() || "abs",
-    codeHead: repoAlembicHeads(),
-  });
-}
-
-/**
- * Реестр профилей и обзоры каталога собираются из прод-БД и storage: их нет ни
- * ни в чистом клоне (ADR-0078). Поэтому шаг честно различает три состояния:
- *
- *   нет контейнера          -> not-checked (стенда на этой машине нет);
- *   есть, но база пустая /
- *     не мигрирована        -> not-checked (public пуст или нет products);
- *   мигрированная БД        -> реальный прогон: код 0 — ok, иначе fail.
- *
- * `not-checked` — не «зелёный»: в выводе он так и написан, а `--strict` на нём
- * не краснеет. Иначе отсутствие общего стенда заставляло бы обходить pre-push.
- */
-/**
- * Отображение состояния БД в статус шага: всё, кроме `migrated`, — not-checked.
- * `null` означает «можно запускать реальную проверку».
- */
-export function catalogDbOutcome(db) {
-  if (db.state !== "migrated") {
-    return { status: "not-checked", detail: `не проверено: ${db.detail}` };
-  }
-  return null;
-}
-
-function catalogCheck(command, label) {
-  const db = probeProdDatabase();
-  const precheck = catalogDbOutcome(db);
-  if (precheck) return precheck;
-  const { code, out, error } = shell(withProjectPython(command), ".", {});
-  if (error) return { status: "fail", detail: String(error.message) };
-  return code === 0
-    ? { status: "ok", detail: `${label}: совпадает с прод-БД` }
-    : { status: "fail", detail: `${label}: код ${code}\n${tail(out)}` };
-}
-
-function checkPins() {
-  const seen = [];
-  const bad = [];
-  let nodePin = null;
-  for (const pin of PINNED) {
-    const path = join(ROOT, pin.file);
-    if (!existsSync(path)) {
-      bad.push(`${pin.file} отсутствует`);
-      continue;
-    }
-    const want = readFileSync(path, "utf8").trim();
-    const out = shell(pin.command, ".", {}).out || "";
-    const actual = (/\d+\.\d+\.\d+/.exec(out) || [])[0];
-    if (!actual) {
-      bad.push(`${pin.label}: ${pin.command} не вернул версию`);
-      continue;
-    }
-    if (actual !== want && !actual.startsWith(`${want}.`)) {
-      bad.push(`${pin.label} ${actual}, в ${pin.file} закреплено ${want}`);
-      continue;
-    }
-    seen.push(`${pin.label} ${actual} (${pin.file} = ${want})`);
-    if (pin.label === "node") nodePin = want;
-  }
-  if (nodePin) {
-    const engines = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).engines || {}).node;
-    if (!engines) {
-      bad.push("package.json: engines.node нет, а .nvmrc есть — два места разъезжаются");
-    } else {
-      const min = (/(\d+)/.exec(engines) || [])[1];
-      if (min !== nodePin) bad.push(`engines.node ${engines} против .nvmrc ${nodePin}`);
-    }
-  }
-  return { ok: !bad.length, detail: bad.length ? bad.join("; ") : seen.join(", ") };
-}
-
-// Список data-шагов один на весь гейт — `scripts/ci/changed-scopes.mjs`:
-// pre-push, `gate:data` и ярусы `STEPS` не должны разъезжаться. Расхождение —
-// ошибка конфигурации, а не «предупреждение».
-const derivedDataSteps = STEPS.filter((s) => s.tier === "data").map((s) => s.name);
-if (derivedDataSteps.join(",") !== DATA_STEPS.join(",")) {
-  console.error(
-    `gate: data-шаги в STEPS (${derivedDataSteps.join(", ")}) разошлись со списком ` +
-      `из scripts/ci/changed-scopes.mjs (${DATA_STEPS.join(", ")}); обнови оба`,
-  );
-  process.exit(2);
-}
-
-/** Одинаковый текст «шаг пропущен» и в dry-run, и в пропущенном ярусе. */
-const DATA_SKIP_REASON = "not-checked — data steps are not part of pre-push (npm run gate:data)";
-
-/**
- * `--only` — явный выбор шага: ярус его не отсекает, иначе пробники и внешние вызовы не
- * могли бы позвать `data`-шаг точечно. Без `only`: `fast` — только герметичное,
- * `full` и `e2e` — всё вместе с data, `data` — только data-шаги.
- * `--no-data` убирает data-шаги из любого выбора: так pre-push гоняет полный
- * герметичный гейт, не завися от живого прод-стенда.
- */
-function selectSteps(tier, only, noData = false) {
-  let steps;
-  if (only) {
-    const names = new Set(only);
-    steps = [...STEPS, E2E_STEP].filter((s) => names.has(s.name));
-  } else if (tier === "data") {
-    steps = STEPS.filter((s) => s.tier === "data");
+function selectSteps(steps, opts) {
+  let selected;
+  if (opts.only) {
+    selected = steps.filter((step) => opts.only.includes(step.name));
+  } else if (opts.tier === "data") {
+    selected = steps.filter((step) => step.tier === "data");
   } else {
-    const max = TIER_ORDER[tier];
-    const includeData = tier === "full" || tier === "e2e";
-    steps = STEPS.filter((s) =>
-      s.tier === "data" ? includeData : TIER_ORDER[s.tier] <= max,
+    const max = TIER_ORDER[opts.tier];
+    const includeData = opts.tier === "full" || opts.tier === "e2e";
+    selected = steps.filter((step) =>
+      step.tier === "data" ? includeData : TIER_ORDER[step.tier] <= max,
     );
-    if (tier === "e2e") steps = [...steps, E2E_STEP];
   }
-  return noData ? steps.filter((s) => s.tier !== "data") : steps;
+  return opts.noData ? selected.filter((step) => step.tier !== "data") : selected;
 }
 
-/** Шаг обязан быть назван в листе гейтов так же, как в STEPS: расхождение красным. */
+function skippedDataFor(opts, selected) {
+  if (opts.tier === "data") return [];
+  const names = new Set(selected.map((step) => step.name));
+  return DATA_STEPS.filter((name) => !names.has(name));
+}
+
+function dryRun(opts, selected) {
+  const skippedData = skippedDataFor(opts, selected);
+  const lines = [`gate --dry-run — ярус ${opts.tier} — ${selected.length} шагов`];
+  for (const step of selected) lines.push(`  ${step.name} (${step.tier})`);
+  for (const name of skippedData) {
+    lines.push(`${name.padEnd(28)} ${"      "}  ${DATA_SKIP_REASON}`);
+  }
+  return lines;
+}
+
+let infraUpCache = null;
+function prepareStep(step, { opts, root }) {
+  if (step.file && !existsSync(path.join(root, step.file))) {
+    return { missing: `нет ${step.file}` };
+  }
+  if (step.infra) {
+    if (!infraUpCache) infraUpCache = project.probeInfra();
+    if (!infraUpCache(step.infra)) {
+      return {
+        missing: `нет ${project.INFRA[step.infra].container}; поднять: ${project.INFRA[step.infra].hint}`,
+      };
+    }
+  }
+  if (!project.probeTool(step)) {
+    return { missing: `${step.tool} не установлен локально` };
+  }
+  return {
+    command: project.withProjectPython(buildStepCommand(step, opts.strict)),
+    cwd: path.resolve(root, step.cwd || "."),
+    env: { ...process.env, ...(step.env || {}) },
+    timeout: step.timeout ?? 1_800_000,
+    shell: true,
+  };
+}
+
 function reconcile(names) {
-  const path = join(ROOT, GATES_SHEET);
-  if (!existsSync(path)) {
+  const sheetPath = path.join(ROOT, GATES_SHEET);
+  if (!existsSync(sheetPath)) {
     return { status: "not-checked", detail: `${GATES_SHEET} не найден — сверять не с чем` };
   }
-  const block = GATES_BLOCK.exec(readFileSync(path, "utf8"));
+  const block = GATES_BLOCK.exec(readFileSync(sheetPath, "utf8"));
   if (!block) {
-    return { status: "not-checked", detail: `в ${GATES_SHEET} нет блока <!-- gates-steps:start -->` };
+    return {
+      status: "not-checked",
+      detail: `в ${GATES_SHEET} нет блока <!-- gates-steps:start -->`,
+    };
   }
-  const listed = new Set([...block[1].matchAll(/`([a-z0-9:_-]+)`/g)].map((m) => m[1]));
-  const missing = names.filter((n) => !listed.has(n));
-  const extra = [...listed].filter((n) => !names.includes(n));
+  const listed = new Set([...block[1].matchAll(/`([a-z0-9:_-]+)`/g)].map((match) => match[1]));
+  const missing = names.filter((name) => !listed.has(name));
+  const extra = [...listed].filter((name) => !names.includes(name));
   if (missing.length || extra.length) {
     const parts = [];
     if (missing.length) parts.push(`в гейте, но не в листе: ${missing.join(", ")}`);
@@ -653,245 +107,129 @@ function reconcile(names) {
   return { status: "ok", detail: `${listed.size} шагов сверены с ${GATES_SHEET}` };
 }
 
-/**
- * У каждого локального шага обязан быть доказанный красный ход (#357): проверка,
- * которую никогда не видели падающей, может молчать годами и выглядеть защитой.
- * Покрытие ведёт `npm run prove-checks` в docs/quality/proven-checks.json; шаги,
- * которые локально не запускаются или намеренно report-only, — там же в `exempt`
- * с причиной, датой обзора и сроком.
- *
- * Исключение без срока — это «нет проверки», только записанное словами: поэтому
- * у каждой записи `reviewed`/`expires`, и просроченный `expires` краснеет при
- * любом флаге (не только в strict). Возраст обзора — warn: запись не становится
- * ложью от того, что её год не перечитывали.
- */
 function proofCoverage(names, strict) {
-  const path = join(ROOT, PROVEN_SHEET);
-  if (!existsSync(path)) {
+  const sheetPath = path.join(ROOT, PROVEN_SHEET);
+  if (!existsSync(sheetPath)) {
     return {
       status: strict ? "fail" : "not-checked",
       detail: `${PROVEN_SHEET} не найден — красным не доказан ни один шаг; прогнать npm run prove-checks`,
     };
   }
-  const record = JSON.parse(readFileSync(path, "utf8"));
+  const record = JSON.parse(readFileSync(sheetPath, "utf8"));
   const result = checkProofCoverage(record, { steps: names });
-  const lines = [...result.problems, ...result.warnings.map((w) => `warn: ${w}`)];
-  const detail = [summarize(result), ...(result.uncovered.length ? [`нет доказательства и нет исключения: ${result.uncovered.join(", ")}`] : []), ...lines].join("; ");
-
-  // Сломанный журнал (формат даты, истёкший срок, исключение без причины или
-  // без условия) — красное, потому что иначе бессрочное исключение снова
-  // станет невидимым. Отсутствие покрытия — по флагу, как и раньше.
+  const lines = [...result.problems, ...result.warnings.map((warn) => `warn: ${warn}`)];
+  const detail = [
+    summarize(result),
+    ...(result.uncovered.length
+      ? [`нет доказательства и нет исключения: ${result.uncovered.join(", ")}`]
+      : []),
+    ...lines,
+  ].join("; ");
   if (result.problems.length) return { status: "fail", detail };
   if (result.uncovered.length) return { status: strict ? "fail" : "warn", detail };
   if (result.warnings.length) return { status: "warn", detail };
   return { status: "ok", detail };
 }
 
-/**
- * Падение шага, у которого `cwd` смотрит на общий node_modules (junction на
- * основное дерево), — чаще всего установка в соседнем worktree, а не дифф: на
- * время установки из `.bin` пропадает `tsc`. Подсказка живёт в причине падения,
- * где её прочтут, а не в шапке гейта (#530).
- */
-function sharedDepsHint(step) {
-  if (!step.cwd) return "";
-  try {
-    const target = realpathSync(join(ROOT, step.cwd, "node_modules"));
-    if (!isInside(realpathSync(ROOT), target)) {
-      return `; node_modules общие с ${target} — идёт установка в соседнем worktree; свои: node scripts/worktree-setup.mjs`;
-    }
-  } catch {
-    /* node_modules нет — это не про общие зависимости */
-  }
-  return "";
-}
-
-function runStep(step, infraUp, strict) {
-  if (step.check) {
-    const started = Date.now();
-    const result = step.check();
-    const seconds = (Date.now() - started) / 1000;
-    const status = result.status ?? (result.ok ? "ok" : "fail");
-    return { status, seconds, reason: result.detail };
-  }
-  if (step.file && !existsSync(join(ROOT, step.file))) {
-    return { status: "missing", seconds: 0, reason: `нет ${step.file}` };
-  }
-  if (step.infra && !infraUp(step.infra)) {
-    return {
-      status: "missing",
-      seconds: 0,
-      reason: `нет ${INFRA[step.infra].container}; поднять: ${INFRA[step.infra].hint}`,
-    };
-  }
-  if (!probeTool(step)) {
-    return { status: "missing", seconds: 0, reason: `${step.tool} не установлен локально` };
-  }
-  const started = Date.now();
-  const command = withProjectPython(buildStepCommand(step, strict));
-  const { code, stdout, stderr, error } = shell(command, step.cwd, step.env || {});
-  const seconds = (Date.now() - started) / 1000;
-  // Хвост stdout шире, чем у stderr: npm-уведомления в stderr вытесняли из
-  // старого общего хвоста строку с сутью ошибки (`ошибок ESLint: N`).
-  const output = [tail(stdout, 30), tail(stderr, 10)].filter(Boolean).join("\n");
-  if (error) return { status: "fail", seconds, reason: String(error.message), output };
-  return code === 0
-    ? { status: "ok", seconds }
-    : { status: "fail", seconds, reason: `код ${code}${sharedDepsHint(step)}`, output };
-}
-
-function main() {
-  let args;
-  try {
-    args = parseArgs(process.argv.slice(2));
-  } catch (error) {
-    console.error(String(error.message));
-    return 2;
-  }
-  if (args.help) {
-    console.log(
-      [
-        "npm run gate          — fast + тесты + data-шаги (data может быть not-checked)",
-        "npm run gate:fast     — только герметичная быстрая часть (бюджет ≤ 60 с)",
-        "npm run gate:data     — шаги на прод-БД и storage (data-ярус)",
-        "npm run gate:e2e      — добавить Playwright smoke",
-        "",
-        "  --json     машиночитаемый тайминг (источник метрики M1)",
-        "  --strict   недоступный локально шаг красный",
-        "  --data     только шаги, которым нужна живая прод-БД",
-        "  --no-data  исключить data-шаги из любого яруса (pre-push)",
-        "  --dry-run  показать план шагов, ничего не запуская",
-        "  --only=a,b прогнать выбранные шаги (включая data-шаги)",
-      ].join("\n"),
-    );
-    return 0;
-  }
-
-  if (args.data && args.noData) {
-    console.error("gate: --data и --no-data взаимоисключающие — выберите одно");
-    return 2;
-  }
-
-  const known = new Set([...STEPS, E2E_STEP].map((step) => step.name));
-  if (args.only) {
-    if (args.only.length === 0) {
-      console.error("gate: пустой --only= — назовите шаги через запятую");
-      return 2;
-    }
-    const unknown = args.only.filter((name) => !known.has(name));
-    if (unknown.length) {
-      console.error(
-        `gate: неизвестный шаг в --only: ${unknown.join(", ")}; есть: ${[...known].join(", ")}`,
-      );
-      return 2;
-    }
-  }
-
-  const tier = args.tier;
-  const steps = selectSteps(tier, args.only, args.noData);
-  const selected = new Set(steps.map((s) => s.name));
-  const skippedData = tier === "data" ? [] : DATA_STEPS.filter((name) => !selected.has(name));
-
-  if (args.dryRun) {
-    console.log(`gate --dry-run — ярус ${tier} — ${steps.length} шагов`);
-    for (const step of steps) console.log(`  ${step.name} (${step.tier})`);
-    for (const name of skippedData) {
-      console.log(`${name.padEnd(28)} ${"      "}  ${DATA_SKIP_REASON}`);
-    }
-    return 0;
-  }
-
-  const infraUp = probeInfra();
-  const results = [];
-  for (const step of steps) {
-    const r = runStep(step, infraUp, args.strict);
-    results.push({ ...r, name: step.name, what: step.what.trim() });
-    if (r.status === "fail" && !args.keepGoing) break;
-  }
-  // Карта гейтов — полный набор проверок, а не набор выбранного яруса: иначе
-  // `gate:fast` краснел бы на том, что в full-ярусе, и vice versa. Выборочный
-  // прогон --only не сверяется: он по построению не полный.
-  const allNames = [...new Set([...STEPS.map((s) => s.name), ...NOT_RUN.map((s) => s.name)])];
+function postRun({ opts, results }) {
+  const selected = results.map((result) => ({ name: result.name }));
+  const skippedData = skippedDataFor(opts, selected);
+  const allNames = [...new Set([...project.STEPS.map((step) => step.name), ...project.NOT_RUN.map((step) => step.name)])];
   const skipped = {
     status: "not-checked",
-    detail: `--only=${args.only ? args.only.join(",") : "?"} — карта и покрытие сверяются только на полном прогоне`,
+    detail: `--only=${opts.only ? opts.only.join(",") : "?"} — карта и покрытие сверяются только на полном прогоне`,
   };
-  const reconciliation = args.only ? skipped : reconcile(allNames);
-  const coverage = args.only ? skipped : proofCoverage(allNames, args.strict);
-  const notRun = NOT_RUN.map((s) => ({ ...s }));
-  const seconds = results.reduce((sum, r) => sum + r.seconds, 0);
-  const counts = {
-    ok: results.filter((r) => r.status === "ok").length,
-    fail: results.filter((r) => r.status === "fail").length,
-    missing: results.filter((r) => r.status === "missing").length,
-    notChecked: results.filter((r) => r.status === "not-checked").length,
-  };
-  if (reconciliation.status === "fail") counts.fail += 1;
-  if (coverage.status === "fail") counts.fail += 1;
-  const checked = results.filter((r) => r.status === "ok" || r.status === "fail").length;
-
-  if (args.json) {
-    console.log(
-      JSON.stringify(
-        {
-          generated_at: new Date().toISOString(),
-          sha: git("rev-parse", "HEAD"),
-          branch: git("rev-parse", "--abbrev-ref", "HEAD"),
-          node: process.version,
-          tier,
-          strict: args.strict,
-          steps: results,
-          data_steps: skippedData.map((name) => ({
-            name,
-            status: "not-checked",
-            reason: DATA_SKIP_REASON,
-          })),
-          not_run: notRun,
-          reconcile: reconciliation,
-          proof_coverage: coverage,
-          totals: { ...counts, steps: results.length, seconds: Number(seconds.toFixed(2)) },
-          local_coverage: `${checked}/${results.length} шагов реально проверено локально`,
-        },
-        null,
-        2,
-      ),
-    );
-  } else {
-    console.log(
-      `gate — ярус ${tier} — ${git("rev-parse", "--short", "HEAD")} — node ${process.version} — python ${pythonLabel()}`,
-    );
-    for (const r of results) {
-      const line = `${r.name.padEnd(28)} ${(r.seconds ?? 0).toFixed(1).padStart(6)}  ${r.status}`;
-      console.log(r.reason ? `${line} — ${r.reason}` : line);
-      if (r.output) console.log(r.output.split("\n").map((l) => `      ${l}`).join("\n"));
-    }
-    for (const name of skippedData) {
-      console.log(`${name.padEnd(28)} ${"      "}  ${DATA_SKIP_REASON}`);
-    }
-    for (const r of notRun) {
-      console.log(`${r.name.padEnd(28)} ${"      "}  not-run — ${r.reason}`);
-    }
-    const rec = `${"reconcile".padEnd(28)} ${"      "}  ${reconciliation.status} — ${reconciliation.detail}`;
-    console.log(rec);
-    console.log(
-      `${"prove-coverage".padEnd(28)} ${"      "}  ${coverage.status} — ${coverage.detail}`,
-    );
-    const notChecked = counts.notChecked ? `, ${counts.notChecked} not-checked` : "";
-    console.log(
-      `итог: ${results.length} шагов, ${counts.ok} ok, ${counts.fail} fail, ${counts.missing} missing${notChecked} — ${seconds.toFixed(1)} с`,
-    );
-    if (counts.missing) {
-      const who = results.filter((r) => r.status === "missing").map((r) => r.name);
-      console.log(`НЕ ПРОВЕРЕНО локально, шаг существует: ${who.join("; ")}`);
-      console.log("Без этих проверок зелёный гейт неполон — установите инструменты или разберите причину.");
-    }
+  const reconciliation = opts.only ? skipped : reconcile(allNames);
+  const coverage = opts.only ? skipped : proofCoverage(allNames, opts.strict);
+  const lines = [];
+  for (const name of skippedData) lines.push(`${name.padEnd(28)} ${"      "}  ${DATA_SKIP_REASON}`);
+  for (const item of project.NOT_RUN) {
+    lines.push(`${item.name.padEnd(28)} ${"      "}  not-run — ${item.reason}`);
   }
-
-  if (counts.fail) return 1;
-  if (args.strict && counts.missing) return 1;
-  return 0;
+  lines.push(
+    `${"reconcile".padEnd(28)} ${"      "}  ${reconciliation.status} — ${reconciliation.detail}`,
+  );
+  lines.push(
+    `${"prove-coverage".padEnd(28)} ${"      "}  ${coverage.status} — ${coverage.detail}`,
+  );
+  const checked = results.filter((r) => r.status === "ok" || r.status === "fail").length;
+  return {
+    lines,
+    failCount: (reconciliation.status === "fail" ? 1 : 0) + (coverage.status === "fail" ? 1 : 0),
+    json: {
+      data_steps: skippedData.map((name) => ({
+        name,
+        status: "not-checked",
+        reason: DATA_SKIP_REASON,
+      })),
+      not_run: project.NOT_RUN.map((item) => ({ ...item })),
+      reconcile: reconciliation,
+      proof_coverage: coverage,
+      local_coverage: `${checked}/${results.length} шагов реально проверено локально`,
+    },
+  };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = main();
+function doctor() {
+  const result = spawnSync(process.execPath, ["scripts/doctor.mjs"], {
+    cwd: ROOT,
+    stdio: "inherit",
+  });
+  process.exitCode = result.status ?? 1;
+}
+
+export function main() {
+  return runGate({
+    root: ROOT,
+    steps: ALL_STEPS,
+    defaultTier: "full",
+    tiers: ["fast", "full", "e2e", "data"],
+    tierOrder: TIER_ORDER,
+    fastBudgetMs: 60_000,
+    parseExtra(arg, { opts }) {
+      if (arg === "--data" || arg === "data") {
+        opts.tier = "data";
+        opts.data = true;
+        return true;
+      }
+      if (arg === "--no-data") {
+        opts.noData = true;
+        return true;
+      }
+      if (arg === "--all") {
+        opts.tier = "e2e";
+        return true;
+      }
+      return false;
+    },
+    validateOpts(opts) {
+      if (opts.data && opts.noData) {
+        return "--data и --no-data взаимоисключающие — выберите одно";
+      }
+      return null;
+    },
+    precheck() {
+      const derived = project.STEPS.filter((step) => step.tier === "data").map((step) => step.name);
+      if (derived.join(",") !== DATA_STEPS.join(",")) {
+        return {
+          stderr:
+            `gate: data-шаги в STEPS (${derived.join(", ")}) разошлись со списком ` +
+            `из scripts/ci/changed-scopes.mjs (${DATA_STEPS.join(", ")}); обнови оба`,
+          code: 2,
+        };
+      }
+      return null;
+    },
+    selectSteps,
+    dryRun,
+    prepareStep,
+    postRun,
+    doctor,
+  });
+}
+
+if (isMainModule(import.meta.url)) {
+  main().then((code) => {
+    process.exitCode = code;
+  });
 }
